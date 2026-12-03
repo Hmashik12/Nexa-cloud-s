@@ -1,0 +1,6 @@
+{
+  "name": "NexaCloud",
+  "description": "Telegram-powered Android cloud storage and file manager with Firebase Realtime Database synchronization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

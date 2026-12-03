@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NexaCloud</string>
+    <string name="app_tagline">Your Files. Everywhere.</string>
+    <string name="notification_channel_transfers">Cloud Transfers</string>
+    <string name="notification_channel_transfers_desc">Upload and download progress notifications for Telegram Cloud</string>
+    <string name="notification_channel_sync">Metadata Sync</string>
+    <string name="notification_channel_sync_desc">Multi-device Firebase metadata synchronization updates</string>
+    <string name="cd_nexacloud_logo">NexaCloud logo</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_upload_file">Upload files</string>
+    <string name="cd_new_folder">Create new folder</string>
+    <string name="cd_more_options">More options</string>
+</resources>

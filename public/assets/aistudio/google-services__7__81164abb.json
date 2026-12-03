@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "1024999692752",
+    "firebase_url": "https://bangla-status-a33da-default-rtdb.firebaseio.com",
+    "project_id": "bangla-status-a33da",
+    "storage_bucket": "bangla-status-a33da.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1024999692752:android:f535c9cc4d997ca5c6c1d5",
+        "android_client_info": {
+          "package_name": "com.hmashik.nexacloud"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAZLm7Ny2yMe87BFgs73oZZPVo8-4Zm-XI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

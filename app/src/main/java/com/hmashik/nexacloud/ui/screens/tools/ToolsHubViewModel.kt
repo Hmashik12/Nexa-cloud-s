@@ -1,0 +1,479 @@
+package com.hmashik.nexacloud.ui.screens.tools
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.hmashik.nexacloud.data.local.PreferencesDataStore
+import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
+import com.hmashik.nexacloud.data.repository.FileRepository
+import com.hmashik.nexacloud.data.repository.TransferRepository
+import com.hmashik.nexacloud.domain.model.CloudFile
+import com.hmashik.nexacloud.domain.model.DeviceDuplicateGroup
+import com.hmashik.nexacloud.domain.model.DeviceFileItem
+import com.hmashik.nexacloud.domain.model.DeviceRecycleItem
+import com.hmashik.nexacloud.domain.model.DeviceStorageBreakdown
+import com.hmashik.nexacloud.domain.model.DownloadTask
+import com.hmashik.nexacloud.domain.model.DuplicateGroup
+import com.hmashik.nexacloud.domain.model.FileCategory
+import com.hmashik.nexacloud.domain.model.InstalledAppInfo
+import com.hmashik.nexacloud.domain.model.UploadTask
+import com.hmashik.nexacloud.domain.model.UserPreferences
+import com.hmashik.nexacloud.domain.model.ViewMode
+import com.hmashik.nexacloud.ui.components.NexaFeedbackController
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+
+@HiltViewModel
+class ToolsHubViewModel @Inject constructor(
+    private val deviceStorageRepository: DeviceStorageRepository,
+    private val fileRepository: FileRepository,
+    private val transferRepository: TransferRepository,
+    private val preferencesDataStore: PreferencesDataStore,
+    private val feedbackController: NexaFeedbackController
+) : ViewModel() {
+
+    private val _deviceBreakdown = MutableStateFlow(DeviceStorageBreakdown())
+    val deviceBreakdown: StateFlow<DeviceStorageBreakdown> = _deviceBreakdown.asStateFlow()
+
+    private val _largeFiles = MutableStateFlow<List<DeviceFileItem>>(emptyList())
+    val largeFiles: StateFlow<List<DeviceFileItem>> = _largeFiles.asStateFlow()
+
+    private val _duplicateGroups = MutableStateFlow<List<DeviceDuplicateGroup>>(emptyList())
+    val duplicateGroups: StateFlow<List<DeviceDuplicateGroup>> = _duplicateGroups.asStateFlow()
+
+    private val _hiddenFiles = MutableStateFlow<List<DeviceFileItem>>(emptyList())
+    val hiddenFiles: StateFlow<List<DeviceFileItem>> = _hiddenFiles.asStateFlow()
+
+    private val _recycleBinItems = MutableStateFlow<List<DeviceRecycleItem>>(emptyList())
+    val recycleBinItems: StateFlow<List<DeviceRecycleItem>> = _recycleBinItems.asStateFlow()
+
+    private val _downloadsList = MutableStateFlow<List<DeviceFileItem>>(emptyList())
+    val downloadsList: StateFlow<List<DeviceFileItem>> = _downloadsList.asStateFlow()
+
+    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _lastZipSummary = MutableStateFlow<String?>(null)
+    val lastZipSummary: StateFlow<String?> = _lastZipSummary.asStateFlow()
+
+    val preferences: StateFlow<UserPreferences> = preferencesDataStore.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
+
+    val favoritePaths: StateFlow<Set<String>> = deviceStorageRepository.favoritePathsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    val uploadTasks: StateFlow<List<UploadTask>> = transferRepository.observeUploadTasks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val downloadTasks: StateFlow<List<DownloadTask>> = transferRepository.observeDownloadTasks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val cloudDuplicateGroups: StateFlow<List<DuplicateGroup>> = fileRepository.observeDuplicateGroups()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val cloudRecycleBinFiles: StateFlow<List<CloudFile>> = fileRepository.observeRecycleBinFiles()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    init {
+        refreshStorageBreakdown()
+    }
+
+    fun hasAllFilesAccess(): Boolean = deviceStorageRepository.hasAllFilesAccess()
+
+    fun setDefaultViewMode(mode: ViewMode) {
+        viewModelScope.launch { preferencesDataStore.setDefaultViewMode(mode) }
+    }
+
+    fun refreshStorageBreakdown() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _deviceBreakdown.value = deviceStorageRepository.getStorageBreakdown()
+            _isBusy.value = false
+        }
+    }
+
+    fun loadLargeFiles() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _largeFiles.value = deviceStorageRepository.findLargeFiles()
+            _isBusy.value = false
+        }
+    }
+
+    fun loadDuplicates() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _duplicateGroups.value = deviceStorageRepository.findDuplicateFiles()
+            _isBusy.value = false
+        }
+    }
+
+    fun loadHiddenFiles() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _hiddenFiles.value = deviceStorageRepository.findHiddenFiles()
+            _isBusy.value = false
+        }
+    }
+
+    fun loadRecycleBin() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _recycleBinItems.value = deviceStorageRepository.listRecycleBin()
+            _isBusy.value = false
+        }
+    }
+
+    fun loadDownloads() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _downloadsList.value = deviceStorageRepository.listDownloads()
+            _isBusy.value = false
+        }
+    }
+
+    fun loadInstalledApps() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            _installedApps.value = deviceStorageRepository.listInstalledApps()
+            _isBusy.value = false
+        }
+    }
+
+    fun toggleDeviceFavorite(path: String) {
+        viewModelScope.launch { deviceStorageRepository.toggleDeviceFavorite(path) }
+    }
+
+    fun moveDeviceFileToRecycleBin(path: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            val prefs = preferencesDataStore.preferencesFlow.first()
+            val file = File(path)
+            if (prefs.useRecycleBin) {
+                deviceStorageRepository.moveToRecycleBin(file)
+                    .onSuccess {
+                        feedbackController.showSuccessToast("Moved ${it.name} to Recycle Bin")
+                        onDone()
+                    }
+                    .onFailure { err ->
+                        feedbackController.showErrorToast(err.localizedMessage ?: "Delete failed.")
+                    }
+            } else {
+                val deleted = withContext(Dispatchers.IO) {
+                    if (file.isDirectory) file.deleteRecursively() else file.delete()
+                }
+                if (deleted) {
+                    feedbackController.showSuccessToast("Deleted ${file.name}")
+                    onDone()
+                } else {
+                    feedbackController.showErrorToast("Unable to delete ${file.name}.")
+                }
+            }
+        }
+    }
+
+    fun deleteExtraDuplicates(group: DeviceDuplicateGroup) {
+        viewModelScope.launch {
+            val prefs = preferencesDataStore.preferencesFlow.first()
+            val extras = group.files.drop(1)
+            var count = 0
+            extras.forEach { item ->
+                val f = File(item.path)
+                val ok = if (prefs.useRecycleBin) {
+                    deviceStorageRepository.moveToRecycleBin(f).isSuccess
+                } else {
+                    withContext(Dispatchers.IO) { f.delete() }
+                }
+                if (ok) count++
+            }
+            feedbackController.showSuccessToast(
+                if (prefs.useRecycleBin) "Moved $count duplicate(s) to Recycle Bin"
+                else "Deleted $count duplicate(s)"
+            )
+            loadDuplicates()
+        }
+    }
+
+    fun deleteAllExtraDuplicates() {
+        viewModelScope.launch {
+            val prefs = preferencesDataStore.preferencesFlow.first()
+            var count = 0
+            _duplicateGroups.value.forEach { group ->
+                group.files.drop(1).forEach { item ->
+                    val f = File(item.path)
+                    val ok = if (prefs.useRecycleBin) {
+                        deviceStorageRepository.moveToRecycleBin(f).isSuccess
+                    } else {
+                        withContext(Dispatchers.IO) { f.delete() }
+                    }
+                    if (ok) count++
+                }
+            }
+            feedbackController.showSuccessToast(
+                if (prefs.useRecycleBin) "Moved $count extra copy(ies) to Recycle Bin"
+                else "Deleted $count extra copy(ies)"
+            )
+            loadDuplicates()
+        }
+    }
+
+    fun deleteSingleDuplicateFile(path: String) {
+        moveDeviceFileToRecycleBin(path) { loadDuplicates() }
+    }
+
+    fun deleteExtraCloudDuplicates(group: DuplicateGroup) {
+        viewModelScope.launch {
+            val prefs = preferencesDataStore.preferencesFlow.first()
+            val extras = group.files.drop(1)
+            var removed = 0
+            var lastError: String? = null
+            extras.forEach { file ->
+                if (prefs.useRecycleBin) {
+                    fileRepository.deleteLocalOfflineCopy(file)
+                    fileRepository.moveToRecycleBin(file)
+                    removed++
+                } else {
+                    val res = fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                    if (res.isSuccess) removed++ else lastError = res.exceptionOrNull()?.localizedMessage
+                }
+            }
+            if (lastError != null && removed == 0) {
+                feedbackController.showErrorToast(lastError ?: "Failed to remove duplicates.")
+            } else if (lastError != null) {
+                feedbackController.showWarningToast("Removed $removed duplicate(s). $lastError")
+            } else {
+                feedbackController.showDeleteToast("Cleaned $removed duplicate cloud file(s)")
+            }
+        }
+    }
+
+    fun deleteAllExtraCloudDuplicates() {
+        val groups = cloudDuplicateGroups.value
+        if (groups.isEmpty()) return
+        viewModelScope.launch {
+            val prefs = preferencesDataStore.preferencesFlow.first()
+            var count = 0
+            var lastError: String? = null
+            groups.forEach { g ->
+                g.files.drop(1).forEach { file ->
+                    if (prefs.useRecycleBin) {
+                        fileRepository.deleteLocalOfflineCopy(file)
+                        fileRepository.moveToRecycleBin(file)
+                        count++
+                    } else {
+                        val res = fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                        if (res.isSuccess) count++ else lastError = res.exceptionOrNull()?.localizedMessage
+                    }
+                }
+            }
+            if (lastError != null && count == 0) {
+                feedbackController.showErrorToast(lastError ?: "Failed to remove duplicates.")
+            } else if (lastError != null) {
+                feedbackController.showWarningToast("Cleaned $count duplicate(s). $lastError")
+            } else {
+                feedbackController.showDeleteToast("Cleaned $count duplicate cloud file(s)")
+            }
+        }
+    }
+
+    fun deleteSingleCloudDuplicate(file: CloudFile) {
+        viewModelScope.launch {
+            val prefs = preferencesDataStore.preferencesFlow.first()
+            if (prefs.useRecycleBin) {
+                fileRepository.deleteLocalOfflineCopy(file)
+                fileRepository.moveToRecycleBin(file)
+                feedbackController.showDeleteToast("Moved ${file.displayName} to Recycle Bin")
+            } else {
+                fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                    .onSuccess {
+                        feedbackController.showDeleteToast("Permanently deleted ${file.displayName}")
+                    }
+                    .onFailure { err ->
+                        feedbackController.showErrorToast(err.localizedMessage ?: "Failed to delete ${file.displayName}.")
+                    }
+            }
+        }
+    }
+
+    fun setWifiOnlyUploads(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setWifiOnlyUploads(enabled)
+            feedbackController.showInfoToast(
+                if (enabled) "Uploads restricted to Wi-Fi only" else "Mobile & Wi-Fi uploads allowed"
+            )
+        }
+    }
+
+    fun restoreFromRecycleBin(item: DeviceRecycleItem) {
+        viewModelScope.launch {
+            deviceStorageRepository.restoreFromRecycleBin(item)
+                .onSuccess {
+                    feedbackController.showRestoreToast("Restored ${item.name}")
+                    loadRecycleBin()
+                }
+                .onFailure { err ->
+                    feedbackController.showErrorToast(err.localizedMessage ?: "Restore failed.")
+                }
+        }
+    }
+
+    fun deletePermanently(item: DeviceRecycleItem) {
+        viewModelScope.launch {
+            deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
+                .onSuccess {
+                    feedbackController.showDeleteToast("Permanently deleted ${item.name}")
+                    loadRecycleBin()
+                }
+                .onFailure { err ->
+                    feedbackController.showErrorToast(err.localizedMessage ?: "Delete failed.")
+                }
+        }
+    }
+
+    fun restoreCloudFileFromRecycleBin(file: CloudFile) {
+        viewModelScope.launch {
+            fileRepository.restoreFromRecycleBin(file)
+            feedbackController.showRestoreToast("Restored ${file.displayName} to Cloud")
+        }
+    }
+
+    fun deleteCloudFilePermanently(file: CloudFile) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                .onSuccess {
+                    feedbackController.showDeleteToast("Permanently deleted ${file.displayName} from Telegram & Cloud")
+                }
+                .onFailure { err ->
+                    feedbackController.showErrorToast(err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram.")
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun compressToDownloads(uris: List<Uri>, archiveName: String) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            deviceStorageRepository.compressUrisToDownloads(uris, archiveName)
+                .onSuccess { zip ->
+                    _lastZipSummary.value = "Saved ${zip.name} into Downloads"
+                    feedbackController.showSuccessDialog("Archive Created", "${zip.name} saved to your Downloads folder.")
+                }
+                .onFailure { err ->
+                    feedbackController.showErrorToast(err.localizedMessage ?: "Compression failed.")
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun extractArchiveToDownloads(zipUri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            deviceStorageRepository.extractZipToDownloads(zipUri)
+                .onSuccess { (dir, files) ->
+                    _lastZipSummary.value = "Extracted ${files.size} file(s) into Downloads/${dir.name}"
+                    feedbackController.showSuccessDialog("Extraction Complete", "Extracted ${files.size} file(s) into Downloads/${dir.name}.")
+                }
+                .onFailure { err ->
+                    feedbackController.showErrorToast(err.localizedMessage ?: "Extraction failed.")
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun prepareApkShare(app: InstalledAppInfo, onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            deviceStorageRepository.prepareApkForSharing(app)
+                .onSuccess(onReady)
+                .onFailure { err ->
+                    feedbackController.showErrorToast(err.localizedMessage ?: "Unable to export APK.")
+                }
+        }
+    }
+
+    // Transfer manager actions with category Pause/Resume
+    fun pauseUpload(taskId: String) {
+        viewModelScope.launch { transferRepository.pauseUpload(taskId) }
+    }
+
+    fun resumeUpload(taskId: String) {
+        viewModelScope.launch { transferRepository.resumeUpload(taskId) }
+    }
+
+    fun pauseUploadsByCategory(category: FileCategory?) {
+        viewModelScope.launch {
+            val count = transferRepository.pauseUploadsByCategory(category)
+            val label = category?.label?.lowercase() ?: "all"
+            feedbackController.showInfoToast("Paused $count $label upload(s)")
+        }
+    }
+
+    fun resumeUploadsByCategory(category: FileCategory?) {
+        viewModelScope.launch {
+            val count = transferRepository.resumeUploadsByCategory(category)
+            val label = category?.label?.lowercase() ?: "all"
+            feedbackController.showInfoToast("Resumed $count $label upload(s)")
+        }
+    }
+
+    fun retryUpload(taskId: String) {
+        viewModelScope.launch { transferRepository.retryUpload(taskId) }
+    }
+
+    fun cancelUpload(taskId: String) {
+        viewModelScope.launch { transferRepository.cancelUpload(taskId) }
+    }
+
+    fun clearFinishedUploads() {
+        viewModelScope.launch { transferRepository.clearFinishedUploads() }
+    }
+
+    fun pauseDownload(taskId: String) {
+        viewModelScope.launch { transferRepository.pauseDownload(taskId) }
+    }
+
+    fun resumeDownload(taskId: String) {
+        viewModelScope.launch { transferRepository.resumeDownload(taskId) }
+    }
+
+    fun pauseDownloadsByCategory(category: FileCategory?) {
+        viewModelScope.launch {
+            val count = transferRepository.pauseDownloadsByCategory(category)
+            val label = category?.label?.lowercase() ?: "all"
+            feedbackController.showInfoToast("Paused $count $label download(s)")
+        }
+    }
+
+    fun resumeDownloadsByCategory(category: FileCategory?) {
+        viewModelScope.launch {
+            val count = transferRepository.resumeDownloadsByCategory(category)
+            val label = category?.label?.lowercase() ?: "all"
+            feedbackController.showInfoToast("Resumed $count $label download(s)")
+        }
+    }
+
+    fun retryDownload(taskId: String) {
+        viewModelScope.launch { transferRepository.retryDownload(taskId) }
+    }
+
+    fun cancelDownload(taskId: String) {
+        viewModelScope.launch { transferRepository.cancelDownload(taskId) }
+    }
+
+    fun clearFinishedDownloads() {
+        viewModelScope.launch { transferRepository.clearFinishedDownloads() }
+    }
+}

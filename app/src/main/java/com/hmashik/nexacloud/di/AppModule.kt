@@ -1,0 +1,198 @@
+package com.hmashik.nexacloud.di
+
+import android.content.Context
+import android.net.ConnectivityManager
+import androidx.room.Room
+import androidx.work.WorkManager
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.FirebaseDatabase
+import com.hmashik.nexacloud.data.local.ActivityDao
+import com.hmashik.nexacloud.data.local.AutomationRuleDao
+import com.hmashik.nexacloud.data.local.DeviceDao
+import com.hmashik.nexacloud.data.local.FileDao
+import com.hmashik.nexacloud.data.local.FileVersionDao
+import com.hmashik.nexacloud.data.local.FolderDao
+import com.hmashik.nexacloud.data.local.LinkedChatDao
+import com.hmashik.nexacloud.data.local.LoginActivityDao
+import com.hmashik.nexacloud.data.local.NexaCloudDatabase
+import com.hmashik.nexacloud.data.local.SearchHistoryDao
+import com.hmashik.nexacloud.data.local.SyncQueueDao
+import com.hmashik.nexacloud.data.local.TelegramAccountDao
+import com.hmashik.nexacloud.data.local.TransferDao
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.Json
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object AppModule {
+
+    private const val RTDB_URL = "https://bangla-status-a33da-default-rtdb.firebaseio.com"
+
+    @Provides
+    @Singleton
+    fun provideJson(): Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    @Provides
+    @Singleton
+    fun provideDatabase(@ApplicationContext context: Context): NexaCloudDatabase {
+        val migration1To2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE files ADD COLUMN thumbnailPath TEXT")
+                db.execSQL("ALTER TABLE folders ADD COLUMN colorHex TEXT NOT NULL DEFAULT '#3B82F6'")
+            }
+        }
+        val migration2To3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE files ADD COLUMN tagsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE files ADD COLUMN versionCount INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE files ADD COLUMN isVaultEncrypted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE files ADD COLUMN vaultEncryptedPath TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS file_versions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        fileUuid TEXT NOT NULL,
+                        versionNumber INTEGER NOT NULL,
+                        displayName TEXT NOT NULL,
+                        sizeBytes INTEGER NOT NULL,
+                        sha256 TEXT NOT NULL,
+                        telegramFileId INTEGER NOT NULL,
+                        telegramRemoteFileId TEXT NOT NULL,
+                        telegramMessageId INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_file_versions_fileUuid ON file_versions(fileUuid)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS telegram_accounts (
+                        accountId INTEGER NOT NULL PRIMARY KEY,
+                        phoneNumber TEXT NOT NULL,
+                        fullName TEXT NOT NULL,
+                        username TEXT,
+                        dbDirectoryName TEXT NOT NULL,
+                        isActive INTEGER NOT NULL,
+                        lastUsedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS linked_chats (
+                        chatId INTEGER NOT NULL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        chatType TEXT NOT NULL,
+                        isProtected INTEGER NOT NULL,
+                        memberCount INTEGER NOT NULL,
+                        unreadCount INTEGER NOT NULL,
+                        linkedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS automation_rules (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        ruleType TEXT NOT NULL,
+                        sourceUri TEXT NOT NULL,
+                        targetFolderId TEXT NOT NULL,
+                        wifiOnly INTEGER NOT NULL,
+                        enabled INTEGER NOT NULL,
+                        lastRunAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS login_activity (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        provider TEXT NOT NULL,
+                        accountLabel TEXT NOT NULL,
+                        deviceName TEXT NOT NULL,
+                        timestamp INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        isSuspicious INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+        val migration3To4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE folders ADD COLUMN iconName TEXT NOT NULL DEFAULT 'default'")
+            }
+        }
+        val migration4To5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE files ADD COLUMN uploadStatus TEXT NOT NULL DEFAULT 'UPLOADED'")
+            }
+        }
+        return Room.databaseBuilder(
+            context,
+            NexaCloudDatabase::class.java,
+            "nexacloud.db"
+        )
+            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5)
+            .fallbackToDestructiveMigration(dropAllTables = false)
+            .build()
+    }
+
+    @Provides fun provideFileDao(db: NexaCloudDatabase): FileDao = db.fileDao()
+    @Provides fun provideFolderDao(db: NexaCloudDatabase): FolderDao = db.folderDao()
+    @Provides fun provideTransferDao(db: NexaCloudDatabase): TransferDao = db.transferDao()
+    @Provides fun provideSyncQueueDao(db: NexaCloudDatabase): SyncQueueDao = db.syncQueueDao()
+    @Provides fun provideSearchHistoryDao(db: NexaCloudDatabase): SearchHistoryDao = db.searchHistoryDao()
+    @Provides fun provideDeviceDao(db: NexaCloudDatabase): DeviceDao = db.deviceDao()
+    @Provides fun provideActivityDao(db: NexaCloudDatabase): ActivityDao = db.activityDao()
+    @Provides fun provideFileVersionDao(db: NexaCloudDatabase): FileVersionDao = db.fileVersionDao()
+    @Provides fun provideTelegramAccountDao(db: NexaCloudDatabase): TelegramAccountDao = db.telegramAccountDao()
+    @Provides fun provideLinkedChatDao(db: NexaCloudDatabase): LinkedChatDao = db.linkedChatDao()
+    @Provides fun provideAutomationRuleDao(db: NexaCloudDatabase): AutomationRuleDao = db.automationRuleDao()
+    @Provides fun provideLoginActivityDao(db: NexaCloudDatabase): LoginActivityDao = db.loginActivityDao()
+
+    private fun ensureFirebaseInitialized(context: Context): FirebaseApp? {
+        return FirebaseApp.getApps(context).firstOrNull()
+            ?: runCatching { FirebaseApp.initializeApp(context) }.getOrNull()
+    }
+
+    @Provides
+    @Singleton
+    fun provideFirebaseAuth(@ApplicationContext context: Context): FirebaseAuth? {
+        val app = ensureFirebaseInitialized(context) ?: return null
+        return runCatching { FirebaseAuth.getInstance(app) }.getOrNull()
+    }
+
+    @Provides
+    @Singleton
+    fun provideFirebaseDatabase(@ApplicationContext context: Context): FirebaseDatabase? {
+        val app = ensureFirebaseInitialized(context) ?: return null
+        return runCatching {
+            FirebaseDatabase.getInstance(app, RTDB_URL).apply {
+                runCatching { setPersistenceEnabled(true) }
+            }
+        }.getOrNull()
+    }
+
+    @Provides
+    @Singleton
+    fun provideWorkManager(@ApplicationContext context: Context): WorkManager {
+        return WorkManager.getInstance(context)
+    }
+
+    @Provides
+    @Singleton
+    fun provideConnectivityManager(@ApplicationContext context: Context): ConnectivityManager {
+        return context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+}

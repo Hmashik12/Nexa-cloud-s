@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="downloads" path="downloads/" />
+    <files-path name="archives" path="archives/" />
+    <files-path name="cloud_thumbs" path="cloud_thumbs/" />
+    <files-path name="device_trash" path="device_trash/" />
+    <cache-path name="shared_cache" path="shared/" />
+    <cache-path name="apk_share" path="apk_share/" />
+    <external-path name="external_files" path="." />
+    <external-files-path name="external_app_files" path="." />
+    <external-cache-path name="external_app_cache" path="." />
+</paths>
