@@ -702,6 +702,8 @@ class TelegramViewModel @Inject constructor(
                     val deviceId = preferencesDataStore.getOrCreateDeviceId()
                     for (item in remoteSaved) {
                         if (item.messageId !in existingIds) {
+                            val targetFolderId = runCatching { fileRepository.findOrCreateFolderPath(item.folderPath) }
+                                .getOrDefault(CloudFile.ROOT_FOLDER_ID)
                             fileRepository.registerUploadedFile(
                                 CloudFile(
                                     uuid = UUID.randomUUID().toString(),
@@ -710,7 +712,7 @@ class TelegramViewModel @Inject constructor(
                                     mimeType = item.mimeType,
                                     sizeBytes = item.sizeBytes,
                                     sha256 = "",
-                                    folderId = CloudFile.ROOT_FOLDER_ID,
+                                    folderId = targetFolderId,
                                     telegramChatId = item.chatId,
                                     telegramMessageId = item.messageId,
                                     telegramFileId = item.fileId,

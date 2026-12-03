@@ -100,7 +100,8 @@ class UploadWorker @AssistedInject constructor(
                     localFilePath = task.localTempPath,
                     displayName = task.fileName,
                     fileUuid = task.fileUuid,
-                    sha256 = task.sha256
+                    sha256 = task.sha256,
+                    folderPath = runCatching { fileRepository.folderPathFor(task.folderId) }.getOrDefault("")
                 ) { progress ->
                     val latest = transferDao.getUploadTask(taskId)
                     if (latest != null && (latest.status == TransferStatus.PAUSED.name || latest.status == TransferStatus.CANCELLED.name)) {

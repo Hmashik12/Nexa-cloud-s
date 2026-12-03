@@ -44,6 +44,7 @@ class TelegramUploadService @Inject constructor(
         displayName: String,
         fileUuid: String,
         sha256: String,
+        folderPath: String = "",
         onProgress: suspend (UploadProgressInfo) -> Unit
     ): TelegramUploadResult = uploadToDestination(
         targetChatId = null,
@@ -51,6 +52,7 @@ class TelegramUploadService @Inject constructor(
         displayName = displayName,
         fileUuid = fileUuid,
         sha256 = sha256,
+        folderPath = folderPath,
         onProgress = onProgress
     )
 
@@ -60,6 +62,7 @@ class TelegramUploadService @Inject constructor(
         displayName: String,
         fileUuid: String,
         sha256: String,
+        folderPath: String = "",
         onProgress: suspend (UploadProgressInfo) -> Unit
     ): TelegramUploadResult {
         val file = File(localFilePath)
@@ -81,7 +84,16 @@ class TelegramUploadService @Inject constructor(
                 }
             targetChatId
         }
-        val captionText = "#NexaCloud • $displayName\nUUID: $fileUuid\nSHA-256: $sha256"
+        // The folder path is embedded in the caption so that a fresh install (or another
+        // device) can rebuild the full folder tree with its files during sync instead of
+        // scattering every discovered file loosely at the root.
+        val safeFolderPath = folderPath.trim().trim('/')
+        val captionText = buildString {
+            append("#NexaCloud • ").append(displayName)
+            append("\nUUID: ").append(fileUuid)
+            append("\nSHA-256: ").append(sha256)
+            if (safeFolderPath.isNotBlank()) append("\nFolder: ").append(safeFolderPath)
+        }
         val inputContent = TdApi.InputMessageDocument(
             TdApi.InputFileLocal(file.absolutePath),
             null,

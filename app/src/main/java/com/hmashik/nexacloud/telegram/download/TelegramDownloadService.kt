@@ -174,7 +174,8 @@ class TelegramDownloadService @Inject constructor(
                         fileName = doc.fileName?.takeIf { it.isNotBlank() } ?: "Document_${msg.id}",
                         mimeType = doc.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream",
                         sizeBytes = file.size,
-                        timestampMs = msg.date.toLong() * 1000L
+                        timestampMs = msg.date.toLong() * 1000L,
+                        folderPath = parseFolderPathFromCaption(caption)
                     )
                 }
                 is TdApi.MessagePhoto -> {
@@ -189,7 +190,8 @@ class TelegramDownloadService @Inject constructor(
                         fileName = "Photo_${msg.id}.jpg",
                         mimeType = "image/jpeg",
                         sizeBytes = best.size,
-                        timestampMs = msg.date.toLong() * 1000L
+                        timestampMs = msg.date.toLong() * 1000L,
+                        folderPath = parseFolderPathFromCaption(caption)
                     )
                 }
                 is TdApi.MessageVideo -> {
@@ -205,7 +207,8 @@ class TelegramDownloadService @Inject constructor(
                         fileName = vid.fileName?.takeIf { it.isNotBlank() } ?: "Video_${msg.id}.mp4",
                         mimeType = vid.mimeType?.takeIf { it.isNotBlank() } ?: "video/mp4",
                         sizeBytes = file.size,
-                        timestampMs = msg.date.toLong() * 1000L
+                        timestampMs = msg.date.toLong() * 1000L,
+                        folderPath = parseFolderPathFromCaption(caption)
                     )
                 }
                 is TdApi.MessageAudio -> {
@@ -221,7 +224,8 @@ class TelegramDownloadService @Inject constructor(
                         fileName = aud.fileName?.takeIf { it.isNotBlank() } ?: "Audio_${msg.id}.mp3",
                         mimeType = aud.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mpeg",
                         sizeBytes = file.size,
-                        timestampMs = msg.date.toLong() * 1000L
+                        timestampMs = msg.date.toLong() * 1000L,
+                        folderPath = parseFolderPathFromCaption(caption)
                     )
                 }
                 else -> Unit
@@ -236,6 +240,22 @@ class TelegramDownloadService @Inject constructor(
             return caption.contains("#NexaCloud") ||
                 (caption.contains("NexaCloud •") && caption.contains("UUID:"))
         }
+
+        /**
+         * Extracts the "Folder: A/B/C" path that NexaCloud embeds in its upload captions so a
+         * synced file can be recreated inside its original folder tree instead of at the root.
+         * Returns an empty string for legacy uploads (or root-level files) that carry no path.
+         */
+        fun parseFolderPathFromCaption(caption: String?): String {
+            if (caption.isNullOrBlank()) return ""
+            return caption.lineSequence()
+                .firstOrNull { it.trim().startsWith("Folder:", ignoreCase = true) }
+                ?.substringAfter(':')
+                ?.trim()
+                ?.trim('/')
+                ?.takeIf { it.isNotBlank() }
+                ?: ""
+        }
     }
 }
 
@@ -247,5 +267,6 @@ data class DiscoveredSavedMessageFile(
     val fileName: String,
     val mimeType: String,
     val sizeBytes: Long,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val folderPath: String = ""
 )

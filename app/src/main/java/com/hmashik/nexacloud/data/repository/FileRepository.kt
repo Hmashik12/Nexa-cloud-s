@@ -676,6 +676,43 @@ class FileRepository @Inject constructor(
             .toSet()
     }
 
+    /**
+     * Builds a stable "Parent/Child/Leaf" path for a folder so it can be embedded in the
+     * Telegram caption and later recreated with its files during sync. Returns "" for the root.
+     */
+    suspend fun folderPathFor(folderId: String): String {
+        if (folderId.isBlank() || folderId == CloudFile.ROOT_FOLDER_ID) return ""
+        val byId = folderDao.getAllFoldersOnce().associateBy { it.id }
+        val segments = ArrayDeque<String>()
+        var cursor = folderId
+        var guard = 0
+        while (cursor.isNotBlank() && cursor != CloudFile.ROOT_FOLDER_ID && guard < 64) {
+            val node = byId[cursor] ?: break
+            segments.addFirst(node.name)
+            cursor = node.parentId
+            guard++
+        }
+        return segments.joinToString("/")
+    }
+
+    /**
+     * Resolves (creating when missing) the folder tree described by a "A/B/C" caption path and
+     * returns the leaf folder id. A blank path resolves to the root folder.
+     */
+    suspend fun findOrCreateFolderPath(path: String): String {
+        val segments = path.split('/').map { it.trim() }.filter { it.isNotBlank() }
+        if (segments.isEmpty()) return CloudFile.ROOT_FOLDER_ID
+        val existing = folderDao.getAllFoldersOnce().filter { !it.isDeleted }
+        var parentId = CloudFile.ROOT_FOLDER_ID
+        for (segment in segments) {
+            val match = existing.firstOrNull {
+                it.parentId == parentId && it.name.equals(segment, ignoreCase = true)
+            }
+            parentId = match?.id ?: createFolder(segment, parentId).id
+        }
+        return parentId
+    }
+
     fun observeActivityTimeline(): Flow<List<ActivityEvent>> =
         activityDao.observeRecentActivity().map { list -> list.map { it.toDomain() } }
 
@@ -794,6 +831,10 @@ class FileRepository @Inject constructor(
             if (remote.messageId in localByMessageId) {
                 matched++
             } else {
+                // Rebuild the original folder tree from the caption so the file is restored
+                // *inside* its folder (with its siblings) instead of loosely at the root.
+                val targetFolderId = runCatching { findOrCreateFolderPath(remote.folderPath) }
+                    .getOrDefault(CloudFile.ROOT_FOLDER_ID)
                 registerUploadedFile(
                     CloudFile(
                         uuid = UUID.randomUUID().toString(),
@@ -802,7 +843,7 @@ class FileRepository @Inject constructor(
                         mimeType = remote.mimeType,
                         sizeBytes = remote.sizeBytes,
                         sha256 = "",
-                        folderId = CloudFile.ROOT_FOLDER_ID,
+                        folderId = targetFolderId,
                         telegramChatId = remote.chatId,
                         telegramMessageId = remote.messageId,
                         telegramFileId = remote.fileId,

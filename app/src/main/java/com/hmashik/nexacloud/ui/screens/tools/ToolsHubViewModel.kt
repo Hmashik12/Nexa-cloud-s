@@ -87,6 +87,9 @@ class ToolsHubViewModel @Inject constructor(
     val cloudRecycleBinFiles: StateFlow<List<CloudFile>> = fileRepository.observeRecycleBinFiles()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _selectedBinKeys = MutableStateFlow<Set<String>>(emptySet())
+    val selectedBinKeys: StateFlow<Set<String>> = _selectedBinKeys.asStateFlow()
+
     init {
         refreshStorageBreakdown()
     }
@@ -360,6 +363,92 @@ class ToolsHubViewModel @Inject constructor(
                     feedbackController.showErrorToast(err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram.")
                 }
             _isBusy.value = false
+        }
+    }
+
+    // ---- Recycle bin multi-select ----
+
+    fun toggleBinSelection(key: String) {
+        val next = _selectedBinKeys.value.toMutableSet()
+        if (!next.add(key)) next.remove(key)
+        _selectedBinKeys.value = next
+    }
+
+    fun clearBinSelection() {
+        _selectedBinKeys.value = emptySet()
+    }
+
+    fun selectAllBinItems(keys: Collection<String>) {
+        val all = keys.toSet()
+        _selectedBinKeys.value =
+            if (all.isNotEmpty() && _selectedBinKeys.value.containsAll(all)) emptySet() else all
+    }
+
+    fun restoreSelectedBinItems() {
+        val selected = _selectedBinKeys.value
+        if (selected.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            var restored = 0
+            _recycleBinItems.value
+                .filter { "d:${it.trashedPath}" in selected }
+                .forEach { item ->
+                    deviceStorageRepository.restoreFromRecycleBin(item)
+                        .onSuccess { restored++ }
+                        .onFailure { err ->
+                            feedbackController.showErrorToast(err.localizedMessage ?: "Restore failed for ${item.name}.")
+                        }
+                }
+            cloudRecycleBinFiles.value
+                .filter { "c:${it.uuid}" in selected }
+                .forEach { file ->
+                    runCatching { fileRepository.restoreFromRecycleBin(file) }
+                        .onSuccess { restored++ }
+                        .onFailure { err ->
+                            feedbackController.showErrorToast(err.localizedMessage ?: "Restore failed for ${file.displayName}.")
+                        }
+                }
+            _selectedBinKeys.value = emptySet()
+            _isBusy.value = false
+            if (restored > 0) {
+                feedbackController.showRestoreToast("Restored $restored item(s) from Recycle Bin")
+            } else {
+                feedbackController.showErrorToast("Nothing was restored.")
+            }
+            loadRecycleBin()
+        }
+    }
+
+    fun deleteSelectedBinItemsPermanently() {
+        val selected = _selectedBinKeys.value
+        if (selected.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            var erased = 0
+            _recycleBinItems.value
+                .filter { "d:${it.trashedPath}" in selected }
+                .forEach { item ->
+                    deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
+                        .onSuccess { erased++ }
+                        .onFailure { err ->
+                            feedbackController.showErrorToast(err.localizedMessage ?: "Delete failed for ${item.name}.")
+                        }
+                }
+            cloudRecycleBinFiles.value
+                .filter { "c:${it.uuid}" in selected }
+                .forEach { file ->
+                    fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                        .onSuccess { erased++ }
+                        .onFailure { err ->
+                            feedbackController.showErrorToast(err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram.")
+                        }
+                }
+            _selectedBinKeys.value = emptySet()
+            _isBusy.value = false
+            if (erased > 0) {
+                feedbackController.showDeleteToast("Permanently deleted $erased item(s)")
+            }
+            loadRecycleBin()
         }
     }
 
