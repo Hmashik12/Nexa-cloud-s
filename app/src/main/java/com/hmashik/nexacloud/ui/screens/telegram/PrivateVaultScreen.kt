@@ -1,5 +1,14 @@
 package com.hmashik.nexacloud.ui.screens.telegram
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +27,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,36 +38,50 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmashik.nexacloud.data.local.VaultFolderEntity
+import com.hmashik.nexacloud.data.local.VaultItemEntity
 import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.security.BiometricAuthHelper
@@ -66,9 +93,10 @@ import com.hmashik.nexacloud.ui.components.FilePreviewDialog
 import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.NexaEmptyState
 import com.hmashik.nexacloud.ui.components.RegisterModalBlur
+import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
 import com.hmashik.nexacloud.ui.theme.NexaError
-import com.hmashik.nexacloud.ui.theme.NexaObsidian
 import com.hmashik.nexacloud.utils.FileUtils
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -80,6 +108,7 @@ fun PrivateVaultScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? FragmentActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val biometricHelper = remember(context) { BiometricAuthHelper(context) }
@@ -88,375 +117,728 @@ fun PrivateVaultScreen(
     var confirmFirstPin by remember { mutableStateOf<String?>(null) }
     var setupMismatch by remember { mutableStateOf<String?>(null) }
 
+    var showAddMenu by remember { mutableStateOf(false) }
     var showAddFromCloudDialog by remember { mutableStateOf(false) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var renameFolderTarget by remember { mutableStateOf<VaultFolderEntity?>(null) }
+    var deleteFolderTarget by remember { mutableStateOf<VaultFolderEntity?>(null) }
+    var showMoveFolderDialog by remember { mutableStateOf(false) }
+    var showChangePinDialog by remember { mutableStateOf(false) }
+    var showResetPinDialog by remember { mutableStateOf(false) }
+    var confirmDeleteBatch by remember { mutableStateOf(false) }
+
     var downloadPromptFile by remember { mutableStateOf<CloudFile?>(null) }
     var previewFile by remember { mutableStateOf<CloudFile?>(null) }
     var detailsFile by remember { mutableStateOf<CloudFile?>(null) }
     var confirmDeleteFile by remember { mutableStateOf<CloudFile?>(null) }
+    var confirmDeleteLocalItem by remember { mutableStateOf<VaultItemEntity?>(null) }
 
-    fun triggerBiometric() {
+    val mediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importDeviceUris(uris)
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) viewModel.importDeviceUris(uris)
+    }
+
+    fun triggerBiometric(onSuccess: () -> Unit = { viewModel.unlockWithBiometricSuccess() }) {
         if (activity != null && state.biometricAvailable) {
             biometricHelper.authenticate(
                 activity = activity,
-                onSuccess = { viewModel.unlockWithBiometricSuccess() },
+                onSuccess = onSuccess,
                 onError = { /* User can enter PIN cleanly */ }
             )
         }
     }
 
-    LaunchedEffect(state.isPinConfigured, state.isUnlocked) {
-        if (state.isPinConfigured && !state.isUnlocked && state.biometricAvailable) {
+    LaunchedEffect(state.isPinConfigured, state.isUnlocked, state.vaultBiometricEnabled) {
+        if (state.isPinConfigured && !state.isUnlocked && state.biometricAvailable && state.vaultBiometricEnabled) {
             triggerBiometric()
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
-        Column(
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> viewModel.onVaultStopped()
+                Lifecycle.Event.ON_RESUME -> viewModel.onVaultResumed()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.onVaultScreenLeft()
+        }
+    }
+
+    BackHandler(enabled = state.isUnlocked && (state.selectedKeys.isNotEmpty() || (state.selectedTab == VaultGalleryTab.FOLDERS && state.currentFolderId != VaultFolderEntity.VAULT_ROOT_FOLDER_ID))) {
+        when {
+            state.selectedKeys.isNotEmpty() -> viewModel.clearSelection()
+            state.selectedTab == VaultGalleryTab.FOLDERS && state.currentFolderId != VaultFolderEntity.VAULT_ROOT_FOLDER_ID ->
+                viewModel.navigateUpFolder()
+        }
+    }
+
+    fun openLocalItem(item: VaultItemEntity) {
+        scope.launch {
+            val openPath = viewModel.openLocalVaultItemPath(item) ?: return@launch
+            if (item.categoryName == FileCategory.IMAGES.name) {
+                onOpenImageViewer(openPath, item.displayName, "")
+            } else {
+                onOpenInAppFileViewer(openPath, item.displayName, item.mimeType, "")
+            }
+        }
+    }
+
+    fun openHiddenCloudFile(file: CloudFile) {
+        scope.launch {
+            val openPath = viewModel.openVaultFilePath(file)
+            if (openPath != null) {
+                if (file.category == FileCategory.IMAGES) {
+                    onOpenImageViewer(openPath, file.displayName, file.uuid)
+                } else {
+                    onOpenInAppFileViewer(openPath, file.displayName, file.mimeType, file.uuid)
+                }
+            } else if (file.category == FileCategory.IMAGES) {
+                downloadPromptFile = file
+            } else {
+                previewFile = file
+            }
+        }
+    }
+
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
-            // Top bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top bar
+                Row(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable { onBack() }
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = nexaSurfaceBorder(),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (state.selectedTab == VaultGalleryTab.FOLDERS &&
+                                    state.currentFolderId != VaultFolderEntity.VAULT_ROOT_FOLDER_ID
+                                ) {
+                                    viewModel.navigateUpFolder()
+                                } else {
+                                    onBack()
+                                }
+                            }
+                            .testTag("vault_back_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        }
                     }
-                }
-                if (state.isUnlocked) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { showAddFromCloudDialog = true }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+
+                    if (state.isUnlocked) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showAddMenu = true }
+                                        .testTag("vault_add_menu_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Outlined.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Add / Hide", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                                DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                                        text = { Text("Hide Photos / Videos") },
+                                        onClick = {
+                                            showAddMenu = false
+                                            mediaPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                            )
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Outlined.UploadFile, contentDescription = null) },
+                                        text = { Text("Hide Audio / Documents") },
+                                        onClick = {
+                                            showAddMenu = false
+                                            documentPickerLauncher.launch(arrayOf("*/*"))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, contentDescription = null) },
+                                        text = { Text("New Vault Folder") },
+                                        onClick = {
+                                            showAddMenu = false
+                                            showCreateFolderDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
+                                        text = { Text("Hide a Cloud File") },
+                                        onClick = {
+                                            showAddMenu = false
+                                            showAddFromCloudDialog = true
+                                        }
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = nexaSurfaceBorder(),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.lockVault() }
+                                    .testTag("vault_lock_btn")
                             ) {
-                                Icon(Icons.Outlined.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Hide File", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Lock, contentDescription = "Lock Vault")
+                                }
                             }
                         }
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
+                    }
+                }
+
+                if (!state.isUnlocked) {
+                    val isSettingUp = !state.isPinConfigured
+                    val titleText = when {
+                        isSettingUp && confirmFirstPin == null -> "Create Vault PIN"
+                        isSettingUp -> "Confirm Vault PIN"
+                        else -> "Private Vault"
+                    }
+                    val subtitleText = when {
+                        isSettingUp && confirmFirstPin == null -> "Set a 4-digit PIN to protect locally encrypted items and hidden files."
+                        isSettingUp -> "Re-enter your 4-digit PIN to confirm."
+                        else -> "Enter your 4-digit PIN or use fingerprint to unlock Private Vault."
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(72.dp)
                                 .clip(CircleShape)
-                                .clickable { viewModel.lockVault() }
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.Lock, contentDescription = "Lock Vault")
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(text = titleText, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(22.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            repeat(4) { idx ->
+                                val filled = idx < pinInput.length
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(if (filled) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                        .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                )
+                            }
+                        }
+
+                        val errorText = setupMismatch ?: state.pinError
+                        if (errorText != null) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(errorText, color = NexaError, style = MaterialTheme.typography.bodySmall)
+                        }
+
+                        Spacer(modifier = Modifier.height(28.dp))
+
+                        val rows = listOf(
+                            listOf("1", "2", "3"),
+                            listOf("4", "5", "6"),
+                            listOf("7", "8", "9"),
+                            listOf(
+                                if (!isSettingUp && state.biometricAvailable && state.vaultBiometricEnabled) "BIO" else "",
+                                "0",
+                                "DEL"
+                            )
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rows.forEach { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                    row.forEach { key ->
+                                        when (key) {
+                                            "" -> Spacer(modifier = Modifier.size(68.dp))
+                                            "BIO" -> {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = nexaSurfaceBorder(),
+                                                    modifier = Modifier
+                                                        .size(68.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { triggerBiometric() }
+                                                        .testTag("vault_pin_bio_btn")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Outlined.Fingerprint, contentDescription = "Unlock with fingerprint", modifier = Modifier.size(30.dp))
+                                                    }
+                                                }
+                                            }
+                                            "DEL" -> {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = nexaSurfaceBorder(),
+                                                    modifier = Modifier
+                                                        .size(68.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            if (pinInput.isNotEmpty()) pinInput = pinInput.dropLast(1)
+                                                        }
+                                                        .testTag("vault_pin_del_btn")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.AutoMirrored.Outlined.Backspace, contentDescription = "Delete digit")
+                                                    }
+                                                }
+                                            }
+                                            else -> {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    border = nexaSurfaceBorder(),
+                                                    modifier = Modifier
+                                                        .size(68.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            if (pinInput.length < 4) {
+                                                                val next = pinInput + key
+                                                                pinInput = next
+                                                                setupMismatch = null
+                                                                if (next.length == 4) {
+                                                                    if (isSettingUp) {
+                                                                        val first = confirmFirstPin
+                                                                        if (first == null) {
+                                                                            confirmFirstPin = next
+                                                                            pinInput = ""
+                                                                        } else if (first == next) {
+                                                                            viewModel.setupPin(next)
+                                                                            pinInput = ""
+                                                                            confirmFirstPin = null
+                                                                        } else {
+                                                                            setupMismatch = "PINs did not match. Try again."
+                                                                            pinInput = ""
+                                                                            confirmFirstPin = null
+                                                                        }
+                                                                    } else {
+                                                                        viewModel.submitPin(next)
+                                                                        pinInput = ""
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        .testTag("vault_pin_key_$key")
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(key, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val totalVaultCount = state.localVaultItems.size + state.hiddenCloudFiles.size
+                    val encryptedCount = state.localVaultItems.size + state.hiddenCloudFiles.count { it.isVaultEncrypted }
+                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.LockOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Private Vault", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = "$totalVaultCount protected items • $encryptedCount AES-GCM encrypted • Auto-lock: ${vaultAutoLockLabel(state.vaultAutoLockSeconds)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (state.isBusy) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    // Independent gallery category tabs
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(VaultGalleryTab.entries) { tab ->
+                            val selected = state.selectedTab == tab
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                border = if (selected) null else nexaSurfaceBorder(),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.selectTab(tab) }
+                                    .testTag("vault_tab_${tab.name.lowercase()}")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tab.label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Filtered local & cloud lists per selected tab
+                    val localFiltered = remember(state.selectedTab, state.localVaultItems, state.currentFolderId) {
+                        when (state.selectedTab) {
+                            VaultGalleryTab.PHOTOS -> state.localVaultItems.filter { it.categoryName == FileCategory.IMAGES.name }
+                            VaultGalleryTab.VIDEOS -> state.localVaultItems.filter { it.categoryName == FileCategory.VIDEOS.name }
+                            VaultGalleryTab.AUDIO -> state.localVaultItems.filter { it.categoryName == FileCategory.AUDIO.name }
+                            VaultGalleryTab.FILES -> state.localVaultItems.filter {
+                                it.categoryName !in setOf(FileCategory.IMAGES.name, FileCategory.VIDEOS.name, FileCategory.AUDIO.name)
+                            }
+                            VaultGalleryTab.FOLDERS -> state.localVaultItems.filter { it.folderId == state.currentFolderId }
+                            VaultGalleryTab.HIDDEN_ITEMS -> state.localVaultItems
+                            VaultGalleryTab.RECENTLY_ADDED -> state.localVaultItems.sortedByDescending { it.addedAt }
+                            VaultGalleryTab.SETTINGS -> emptyList()
+                        }
+                    }
+                    val cloudFiltered = remember(state.selectedTab, state.hiddenCloudFiles) {
+                        when (state.selectedTab) {
+                            VaultGalleryTab.PHOTOS -> state.hiddenCloudFiles.filter { it.category == FileCategory.IMAGES }
+                            VaultGalleryTab.VIDEOS -> state.hiddenCloudFiles.filter { it.category == FileCategory.VIDEOS }
+                            VaultGalleryTab.AUDIO -> state.hiddenCloudFiles.filter { it.category == FileCategory.AUDIO }
+                            VaultGalleryTab.FILES -> state.hiddenCloudFiles.filter {
+                                it.category !in setOf(FileCategory.IMAGES, FileCategory.VIDEOS, FileCategory.AUDIO)
+                            }
+                            VaultGalleryTab.FOLDERS -> emptyList()
+                            VaultGalleryTab.HIDDEN_ITEMS -> state.hiddenCloudFiles
+                            VaultGalleryTab.RECENTLY_ADDED -> state.hiddenCloudFiles.sortedByDescending { it.modifiedAt }
+                            VaultGalleryTab.SETTINGS -> emptyList()
+                        }
+                    }
+
+                    val allKeysInTab = remember(localFiltered, cloudFiltered) {
+                        localFiltered.map { "v:${it.uuid}" } + cloudFiltered.map { "c:${it.uuid}" }
+                    }
+                    val allSelectedInTab = allKeysInTab.isNotEmpty() && state.selectedKeys.containsAll(allKeysInTab)
+                    val bottomBarPad = if (state.selectedKeys.isNotEmpty()) 136.dp else 20.dp
+
+                    if (state.selectedTab == VaultGalleryTab.SETTINGS) {
+                        VaultSettingsTabContent(
+                            state = state,
+                            onChangePinClick = { showChangePinDialog = true },
+                            onResetPinClick = { showResetPinDialog = true },
+                            onToggleBiometric = { viewModel.setVaultBiometricEnabled(it) },
+                            onSelectAutoLockSeconds = { viewModel.setVaultAutoLockSeconds(it) },
+                            bottomPadding = 24.dp
+                        )
+                    } else {
+                        if (allKeysInTab.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (allSelectedInTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    border = nexaSurfaceBorder(),
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .clip(CircleShape)
+                                        .clickable { viewModel.selectAll(allKeysInTab) }
+                                        .testTag("vault_select_all_btn")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (allSelectedInTab) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (allSelectedInTab) "Deselect All" else "Select All (${allKeysInTab.size})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.selectedTab == VaultGalleryTab.FOLDERS) {
+                            val currentFolder = state.vaultFolders.firstOrNull { it.id == state.currentFolderId }
+                            val subFolders = remember(state.vaultFolders, state.currentFolderId) {
+                                state.vaultFolders.filter { it.parentId == state.currentFolderId }
+                            }
+                            if (currentFolder == null && subFolders.isEmpty() && localFiltered.isEmpty()) {
+                                NexaEmptyState(
+                                    icon = Icons.Outlined.CreateNewFolder,
+                                    title = "No Vault Folders Yet",
+                                    subtitle = "Organize sensitive encrypted files into dedicated offline Vault folders.",
+                                    actionLabel = "Create Folder",
+                                    onAction = { showCreateFolderDialog = true }
+                                )
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomBarPad),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    if (currentFolder != null) {
+                                        item {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "Folder: ${currentFolder.name}",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                TextButton(onClick = { viewModel.navigateUpFolder() }) {
+                                                    Text("Up")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    items(subFolders, key = { it.id }) { folder ->
+                                        val count = state.localVaultItems.count { it.folderId == folder.id }
+                                        VaultFolderCard(
+                                            folder = folder,
+                                            itemCount = count,
+                                            onOpen = { viewModel.openVaultFolder(folder.id) },
+                                            onRename = { renameFolderTarget = folder },
+                                            onDelete = { deleteFolderTarget = folder }
+                                        )
+                                    }
+                                    items(localFiltered, key = { "vl_${it.uuid}" }) { item ->
+                                        val key = "v:${item.uuid}"
+                                        VaultLocalListRow(
+                                            item = item,
+                                            isSelected = key in state.selectedKeys,
+                                            selectionMode = state.selectedKeys.isNotEmpty(),
+                                            onOpen = { openLocalItem(item) },
+                                            onToggleSelect = { viewModel.toggleSelection(key) },
+                                            onRestore = { viewModel.restoreLocalVaultItem(item) },
+                                            onDelete = {
+                                                if (state.confirmBeforeDeleting) confirmDeleteLocalItem = item
+                                                else viewModel.deleteLocalVaultItem(item)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (localFiltered.isEmpty() && cloudFiltered.isEmpty()) {
+                            val isMediaTab = state.selectedTab == VaultGalleryTab.PHOTOS || state.selectedTab == VaultGalleryTab.VIDEOS
+                            NexaEmptyState(
+                                icon = Icons.Outlined.VisibilityOff,
+                                title = "No ${state.selectedTab.label} in Vault",
+                                subtitle = "Import device media privately or hide cloud files. Locally imported Vault items are AES-GCM encrypted and stay strictly on your device.",
+                                actionLabel = if (isMediaTab) "Import Photos / Videos" else "Import Files",
+                                onAction = {
+                                    if (isMediaTab) {
+                                        mediaPickerLauncher.launch(
+                                            PickVisualMediaRequest(
+                                                if (state.selectedTab == VaultGalleryTab.PHOTOS)
+                                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                else
+                                                    ActivityResultContracts.PickVisualMedia.VideoOnly
+                                            )
+                                        )
+                                    } else {
+                                        documentPickerLauncher.launch(arrayOf("*/*"))
+                                    }
+                                }
+                            )
+                        } else if (state.selectedTab == VaultGalleryTab.PHOTOS || state.selectedTab == VaultGalleryTab.VIDEOS) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomBarPad),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(localFiltered, key = { "vg_${it.uuid}" }) { item ->
+                                    val key = "v:${item.uuid}"
+                                    VaultLocalMediaGridCard(
+                                        item = item,
+                                        isSelected = key in state.selectedKeys,
+                                        selectionMode = state.selectedKeys.isNotEmpty(),
+                                        onOpen = { openLocalItem(item) },
+                                        onToggleSelect = { viewModel.toggleSelection(key) },
+                                        onRestore = { viewModel.restoreLocalVaultItem(item) },
+                                        onDelete = {
+                                            if (state.confirmBeforeDeleting) confirmDeleteLocalItem = item
+                                            else viewModel.deleteLocalVaultItem(item)
+                                        }
+                                    )
+                                }
+                                items(cloudFiltered, key = { "cg_${it.uuid}" }) { file ->
+                                    val key = "c:${file.uuid}"
+                                    CloudFileListRow(
+                                        file = file,
+                                        isSelected = key in state.selectedKeys,
+                                        selectionMode = state.selectedKeys.isNotEmpty(),
+                                        onClick = { openHiddenCloudFile(file) },
+                                        onLongClick = { viewModel.toggleSelection(key) },
+                                        onPreview = { openHiddenCloudFile(file) },
+                                        onDetails = { detailsFile = file },
+                                        onRename = {},
+                                        onMove = {},
+                                        onDownload = { viewModel.downloadFile(file) },
+                                        onShare = {},
+                                        onToggleFavorite = { viewModel.toggleFavorite(file) },
+                                        onToggleHidden = { viewModel.unhideFile(file) },
+                                        onDelete = {
+                                            if (state.confirmBeforeDeleting) confirmDeleteFile = file
+                                            else viewModel.deleteFile(file)
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = bottomBarPad),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(localFiltered, key = { "vl_${it.uuid}" }) { item ->
+                                    val key = "v:${item.uuid}"
+                                    VaultLocalListRow(
+                                        item = item,
+                                        isSelected = key in state.selectedKeys,
+                                        selectionMode = state.selectedKeys.isNotEmpty(),
+                                        onOpen = { openLocalItem(item) },
+                                        onToggleSelect = { viewModel.toggleSelection(key) },
+                                        onRestore = { viewModel.restoreLocalVaultItem(item) },
+                                        onDelete = {
+                                            if (state.confirmBeforeDeleting) confirmDeleteLocalItem = item
+                                            else viewModel.deleteLocalVaultItem(item)
+                                        }
+                                    )
+                                }
+                                items(cloudFiltered, key = { "cl_${it.uuid}" }) { file ->
+                                    val key = "c:${file.uuid}"
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        CloudFileListRow(
+                                            file = file,
+                                            isSelected = key in state.selectedKeys,
+                                            selectionMode = state.selectedKeys.isNotEmpty(),
+                                            onClick = { openHiddenCloudFile(file) },
+                                            onLongClick = { viewModel.toggleSelection(key) },
+                                            onPreview = { openHiddenCloudFile(file) },
+                                            onDetails = { detailsFile = file },
+                                            onRename = {},
+                                            onMove = {},
+                                            onDownload = { viewModel.downloadFile(file) },
+                                            onShare = {},
+                                            onToggleFavorite = { viewModel.toggleFavorite(file) },
+                                            onToggleHidden = { viewModel.unhideFile(file) },
+                                            onDelete = {
+                                                if (state.confirmBeforeDeleting) confirmDeleteFile = file
+                                                else viewModel.deleteFile(file)
+                                            }
+                                        )
+                                        if (!file.isVaultEncrypted && file.localCachedPath?.let { File(it).exists() } == true) {
+                                            TextButton(onClick = { viewModel.encryptOfflineCopy(file) }) {
+                                                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Encrypt offline copy (AES-GCM)")
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if (!state.isUnlocked) {
-                val isSettingUp = !state.isPinConfigured
-                val titleText = when {
-                    isSettingUp && confirmFirstPin == null -> "Create Vault PIN"
-                    isSettingUp -> "Confirm Vault PIN"
-                    else -> "Private Vault"
-                }
-                val subtitleText = when {
-                    isSettingUp && confirmFirstPin == null -> "Set a 4-digit PIN to protect hidden cloud files."
-                    isSettingUp -> "Re-enter your 4-digit PIN to confirm."
-                    else -> "Enter your 4-digit PIN or use fingerprint to view hidden files."
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = titleText,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = subtitleText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(22.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        repeat(4) { idx ->
-                            val filled = idx < pinInput.length
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(if (filled) MaterialTheme.colorScheme.primary else Color.Transparent)
-                                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                            )
-                        }
-                    }
-
-                    val errorText = setupMismatch ?: state.pinError
-                    if (errorText != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(errorText, color = NexaError, style = MaterialTheme.typography.bodySmall)
-                    }
-
-                    Spacer(modifier = Modifier.height(28.dp))
-
-                    val rows = listOf(
-                        listOf("1", "2", "3"),
-                        listOf("4", "5", "6"),
-                        listOf("7", "8", "9"),
-                        listOf(
-                            if (!isSettingUp && state.biometricAvailable) "BIO" else "",
-                            "0",
-                            "DEL"
-                        )
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        rows.forEach { row ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                                row.forEach { key ->
-                                    when (key) {
-                                        "" -> Spacer(modifier = Modifier.size(68.dp))
-                                        "BIO" -> {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surface,
-                                                modifier = Modifier
-                                                    .size(68.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable { triggerBiometric() }
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Icons.Outlined.Fingerprint,
-                                                        contentDescription = "Unlock with fingerprint",
-                                                        modifier = Modifier.size(30.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        "DEL" -> {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surface,
-                                                modifier = Modifier
-                                                    .size(68.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        if (pinInput.isNotEmpty()) {
-                                                            pinInput = pinInput.dropLast(1)
-                                                        }
-                                                    }
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        Icons.AutoMirrored.Outlined.Backspace,
-                                                        contentDescription = "Delete digit"
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        else -> {
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = MaterialTheme.colorScheme.surface,
-                                                modifier = Modifier
-                                                    .size(68.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable {
-                                                        if (pinInput.length < 4) {
-                                                            val next = pinInput + key
-                                                            pinInput = next
-                                                            setupMismatch = null
-                                                            if (next.length == 4) {
-                                                                if (isSettingUp) {
-                                                                    val first = confirmFirstPin
-                                                                    if (first == null) {
-                                                                        confirmFirstPin = next
-                                                                        pinInput = ""
-                                                                    } else if (first == next) {
-                                                                        viewModel.setupPin(next)
-                                                                        pinInput = ""
-                                                                        confirmFirstPin = null
-                                                                    } else {
-                                                                        setupMismatch = "PINs did not match. Try again."
-                                                                        pinInput = ""
-                                                                        confirmFirstPin = null
-                                                                    }
-                                                                } else {
-                                                                    viewModel.submitPin(next)
-                                                                    pinInput = ""
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = key,
-                                                        style = MaterialTheme.typography.headlineSmall,
-                                                        fontWeight = FontWeight.SemiBold
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.LockOpen, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Private Vault",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    val encryptedCount = state.hiddenFiles.count { it.isVaultEncrypted }
-                    Text(
-                        text = "${state.hiddenFiles.size} hidden files • $encryptedCount AES-GCM encrypted locally",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (state.hiddenFiles.isEmpty()) {
-                    NexaEmptyState(
-                        icon = Icons.Outlined.VisibilityOff,
-                        title = "Private Vault is Empty",
-                        subtitle = "Hide sensitive cloud files from the Cloud tab or tap Hide File above to protect them with local AES-GCM encryption.",
-                        actionLabel = "Hide a Cloud File",
-                        onAction = { showAddFromCloudDialog = true }
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(state.hiddenFiles, key = { it.uuid }) { file ->
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                CloudFileListRow(
-                                    file = file,
-                                    onClick = {
-                                        scope.launch {
-                                            val openPath = viewModel.openVaultFilePath(file)
-                                            if (openPath != null) {
-                                                if (file.category == FileCategory.IMAGES) {
-                                                    onOpenImageViewer(openPath, file.displayName, file.uuid)
-                                                } else {
-                                                    onOpenInAppFileViewer(openPath, file.displayName, file.mimeType, file.uuid)
-                                                }
-                                            } else if (file.category == FileCategory.IMAGES) {
-                                                downloadPromptFile = file
-                                            } else {
-                                                previewFile = file
-                                            }
-                                        }
-                                    },
-                                    onPreview = {
-                                        scope.launch {
-                                            val openPath = viewModel.openVaultFilePath(file)
-                                            if (openPath != null) {
-                                                if (file.category == FileCategory.IMAGES) {
-                                                    onOpenImageViewer(openPath, file.displayName, file.uuid)
-                                                } else {
-                                                    onOpenInAppFileViewer(openPath, file.displayName, file.mimeType, file.uuid)
-                                                }
-                                            } else {
-                                                previewFile = file
-                                            }
-                                        }
-                                    },
-                                    onDetails = { detailsFile = file },
-                                    onRename = {},
-                                    onMove = {},
-                                    onDownload = { viewModel.downloadFile(file) },
-                                    onShare = {},
-                                    onToggleFavorite = { viewModel.toggleFavorite(file) },
-                                    onToggleHidden = { viewModel.unhideFile(file) },
-                                    onDelete = {
-                                        if (state.confirmBeforeDeleting) confirmDeleteFile = file
-                                        else viewModel.deleteFile(file)
-                                    }
-                                )
-                                if (!file.isVaultEncrypted && file.localCachedPath?.let { File(it).exists() } == true) {
-                                    TextButton(onClick = { viewModel.encryptOfflineCopy(file) }) {
-                                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Encrypt offline copy (AES-GCM)")
-                                    }
-                                } else if (file.isVaultEncrypted) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Lock,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "AES-GCM encrypted locally",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            AnimatedVisibility(
+                visible = state.isUnlocked && state.selectedKeys.isNotEmpty(),
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                VaultSelectionBottomBar(
+                    selectedCount = state.selectedKeys.size,
+                    hasFolders = state.selectedKeys.any { it.startsWith("v:") },
+                    onClear = { viewModel.clearSelection() },
+                    onMoveToFolder = { showMoveFolderDialog = true },
+                    onRestore = { viewModel.restoreSelectedItems() },
+                    onDelete = { confirmDeleteBatch = true }
+                )
             }
         }
     }
@@ -465,7 +847,7 @@ fun PrivateVaultScreen(
         RegisterModalBlur()
         AlertDialog(
             onDismissRequest = { showAddFromCloudDialog = false },
-            title = { Text("Move File to Private Vault", fontWeight = FontWeight.Bold) },
+            title = { Text("Move Cloud File to Private Vault", fontWeight = FontWeight.Bold) },
             text = {
                 if (state.visibleCloudFiles.isEmpty()) {
                     Text("No visible cloud files available to hide.")
@@ -511,6 +893,103 @@ fun PrivateVaultScreen(
         )
     }
 
+    if (showCreateFolderDialog) {
+        CreateOrRenameVaultFolderDialog(
+            initialName = "",
+            title = "New Vault Folder",
+            confirmLabel = "Create",
+            onDismiss = { showCreateFolderDialog = false },
+            onConfirm = { name ->
+                showCreateFolderDialog = false
+                viewModel.createVaultFolder(name)
+            }
+        )
+    }
+
+    renameFolderTarget?.let { folder ->
+        CreateOrRenameVaultFolderDialog(
+            initialName = folder.name,
+            title = "Rename Vault Folder",
+            confirmLabel = "Rename",
+            onDismiss = { renameFolderTarget = null },
+            onConfirm = { newName ->
+                renameFolderTarget = null
+                viewModel.renameVaultFolder(folder, newName)
+            }
+        )
+    }
+
+    deleteFolderTarget?.let { folder ->
+        ConfirmDeleteDialog(
+            title = "Delete Vault folder?",
+            message = "Delete \"${folder.name}\"? Encrypted items inside will be moved to Vault Root.",
+            onDismiss = { deleteFolderTarget = null },
+            onConfirm = {
+                deleteFolderTarget = null
+                viewModel.deleteVaultFolder(folder)
+            }
+        )
+    }
+
+    if (showMoveFolderDialog) {
+        MoveVaultItemsFolderDialog(
+            folders = state.vaultFolders,
+            onDismiss = { showMoveFolderDialog = false },
+            onSelectFolder = { folderId ->
+                showMoveFolderDialog = false
+                viewModel.moveSelectedToFolder(folderId)
+            }
+        )
+    }
+
+    if (showChangePinDialog) {
+        ChangeVaultPinDialog(
+            onDismiss = { showChangePinDialog = false },
+            onConfirm = { oldPin, newPin, confirmPin ->
+                viewModel.changePin(oldPin, newPin, confirmPin) {
+                    showChangePinDialog = false
+                }
+            }
+        )
+    }
+
+    if (showResetPinDialog) {
+        ResetVaultPinDialog(
+            canVerifyWithBiometric = state.biometricAvailable && state.vaultBiometricEnabled,
+            onTriggerBiometricVerify = { onVerified -> triggerBiometric(onVerified) },
+            onDismiss = { showResetPinDialog = false },
+            onConfirmReset = { wipeLocal ->
+                showResetPinDialog = false
+                viewModel.resetPin(wipeLocal) {}
+            }
+        )
+    }
+
+    if (confirmDeleteBatch) {
+        ConfirmDeleteDialog(
+            title = "Remove ${state.selectedKeys.size} item(s) from Vault?",
+            message = "Locally encrypted items will be permanently erased. Hidden Cloud items will follow your Recycle Bin setting.",
+            confirmLabel = "Remove",
+            onDismiss = { confirmDeleteBatch = false },
+            onConfirm = {
+                confirmDeleteBatch = false
+                viewModel.deleteSelectedItemsPermanently()
+            }
+        )
+    }
+
+    confirmDeleteLocalItem?.let { item ->
+        ConfirmDeleteDialog(
+            title = "Delete encrypted item?",
+            message = "Permanently erase \"${item.displayName}\" from Private Vault?",
+            onDismiss = { confirmDeleteLocalItem = null },
+            onConfirm = {
+                confirmDeleteLocalItem = null
+                viewModel.deleteLocalVaultItem(item)
+            }
+        )
+    }
+
     downloadPromptFile?.let { file ->
         DownloadToViewDialog(
             file = file,
@@ -551,7 +1030,10 @@ fun PrivateVaultScreen(
             title = "Delete hidden file?",
             message = "Remove \"${file.displayName}\" from Private Vault?",
             onDismiss = { confirmDeleteFile = null },
-            onConfirm = { viewModel.deleteFile(file) }
+            onConfirm = {
+                confirmDeleteFile = null
+                viewModel.deleteFile(file)
+            }
         )
     }
 }

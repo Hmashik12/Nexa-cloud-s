@@ -73,21 +73,21 @@ fun NexaSplashScreen(
     LaunchedEffect(Unit) { visible = true }
 
     val emblemScale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.82f,
+        targetValue = if (visible) 1f else 0.90f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
         ),
         label = "splash_emblem_scale"
     )
     val contentAlpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "splash_content_alpha"
     )
     val progressFill by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.08f,
-        animationSpec = tween(durationMillis = 1150, easing = FastOutSlowInEasing),
+        targetValue = if (visible) 1f else 0.15f,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "splash_progress_fill"
     )
 

@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -104,6 +105,7 @@ import com.hmashik.nexacloud.media.getMusicPlaybackController
 import com.hmashik.nexacloud.ui.components.NexaErrorBanner
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.screens.tools.shareLocalPathOrUri
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.utils.FileUtils
 import kotlinx.coroutines.delay
 import java.io.File
@@ -139,9 +141,12 @@ fun Media3VideoPlayer(
 fun Media3VideoPlayer(
     filePath: String,
     onSaveToPhone: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPreviousMedia: (() -> Unit)? = null,
+    onNextMedia: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val styleTokens = LocalAppStyleTokens.current
     val activity = remember(context) { context.findActivity() }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -170,6 +175,16 @@ fun Media3VideoPlayer(
     var isLocked by remember { mutableStateOf(false) }
     var showOverlay by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = isLocked || isLandscape) {
+        if (isLocked) {
+            isLocked = false
+            showOverlay = true
+        } else if (isLandscape) {
+            isLandscape = false
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
 
     var abLoopA by remember { mutableStateOf<Long?>(null) }
     var abLoopB by remember { mutableStateOf<Long?>(null) }
@@ -611,7 +626,10 @@ fun Media3VideoPlayer(
 
         // Bottom Transport Card (hidden when Screen Locked)
         if (!isLocked) {
-            NexaGlassCard(modifier = Modifier.fillMaxWidth()) {
+            NexaGlassCard(
+                shape = RoundedCornerShape(styleTokens.cardCornerRadius),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Slider(
                         value = (scrubTargetMs ?: positionMs).toFloat().coerceIn(0f, durationMs.toFloat().coerceAtLeast(1f)),
@@ -628,6 +646,14 @@ fun Media3VideoPlayer(
                     ) {
                         Text(formatPlayerTimeMs(positionMs), style = MaterialTheme.typography.labelSmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (onPreviousMedia != null) {
+                                IconButton(
+                                    onClick = onPreviousMedia,
+                                    modifier = Modifier.testTag("video_prev_media")
+                                ) {
+                                    Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous video")
+                                }
+                            }
                             IconButton(
                                 onClick = { exoPlayer.seekTo((positionMs - 10_000L).coerceAtLeast(0L)) },
                                 modifier = Modifier.testTag("video_rewind_10s")
@@ -651,6 +677,14 @@ fun Media3VideoPlayer(
                                 modifier = Modifier.testTag("video_forward_10s")
                             ) {
                                 Icon(Icons.Outlined.Forward10, contentDescription = "Forward 10s")
+                            }
+                            if (onNextMedia != null) {
+                                IconButton(
+                                    onClick = onNextMedia,
+                                    modifier = Modifier.testTag("video_next_media")
+                                ) {
+                                    Icon(Icons.Outlined.SkipNext, contentDescription = "Next video")
+                                }
                             }
                         }
                         Text(formatPlayerTimeMs(durationMs), style = MaterialTheme.typography.labelSmall)
@@ -817,9 +851,12 @@ fun Media3AudioPlayer(
     filePath: String,
     title: String,
     onSaveToPhone: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPreviousMedia: (() -> Unit)? = null,
+    onNextMedia: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val styleTokens = LocalAppStyleTokens.current
     val musicController = remember(context) { getMusicPlaybackController(context) }
     val state by musicController.state.collectAsStateWithLifecycle()
     var showEqualizerSheet by remember { mutableStateOf(false) }
@@ -837,7 +874,7 @@ fun Media3AudioPlayer(
         contentAlignment = Alignment.Center
     ) {
         NexaGlassCard(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(styleTokens.cardCornerRadius),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -908,8 +945,14 @@ fun Media3AudioPlayer(
                             tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (state.queueSize > 1) {
-                        IconButton(onClick = { musicController.skipPrevious() }) {
+                    if (state.queueSize > 1 || onPreviousMedia != null) {
+                        IconButton(
+                            onClick = {
+                                if (state.queueSize > 1) musicController.skipPrevious()
+                                else onPreviousMedia?.invoke()
+                            },
+                            modifier = Modifier.testTag("audio_prev_track")
+                        ) {
                             Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous track")
                         }
                     } else {
@@ -932,8 +975,14 @@ fun Media3AudioPlayer(
                             contentDescription = if (state.isPlaying) "Pause" else "Play"
                         )
                     }
-                    if (state.queueSize > 1) {
-                        IconButton(onClick = { musicController.skipNext() }) {
+                    if (state.queueSize > 1 || onNextMedia != null) {
+                        IconButton(
+                            onClick = {
+                                if (state.queueSize > 1) musicController.skipNext()
+                                else onNextMedia?.invoke()
+                            },
+                            modifier = Modifier.testTag("audio_next_track")
+                        ) {
                             Icon(Icons.Outlined.SkipNext, contentDescription = "Next track")
                         }
                     } else {

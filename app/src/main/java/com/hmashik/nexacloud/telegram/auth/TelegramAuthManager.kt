@@ -307,6 +307,20 @@ class TelegramAuthManager @Inject constructor(
         clientManager.switchAccountDbDirectory(dbDirectoryName)
     }
 
+    suspend fun startAddAccountSession(dbDirectoryName: String) {
+        _errorMessage.value = null
+        _isEditingPhone.value = false
+        _lastPhoneSubmitted.value = ""
+        clientManager.beginAddNewAccountSession(dbDirectoryName)
+    }
+
+    suspend fun cancelAddAccountAndRestoreIfNeeded() {
+        _errorMessage.value = null
+        _isEditingPhone.value = false
+        _lastPhoneSubmitted.value = ""
+        clientManager.restorePreviousAccountIfAddAborted()
+    }
+
     fun reconnect() {
         clientManager.reconnect()
     }

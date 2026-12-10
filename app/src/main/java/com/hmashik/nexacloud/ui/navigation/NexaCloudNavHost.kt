@@ -89,15 +89,19 @@ import com.hmashik.nexacloud.ui.screens.files.FilesScreen
 import com.hmashik.nexacloud.ui.screens.files.MediaUploadBrowserScreen
 import com.hmashik.nexacloud.ui.screens.home.HomeScreen
 import com.hmashik.nexacloud.ui.screens.search.SearchScreen
-import androidx.compose.ui.graphics.Brush
+import com.hmashik.nexacloud.domain.model.AppUiStyle
+import com.hmashik.nexacloud.ui.components.Material3BottomNavBar
+import com.hmashik.nexacloud.ui.screens.settings.AppUiStyleSettingsScreen
 import com.hmashik.nexacloud.ui.screens.settings.SettingsScreen
 import com.hmashik.nexacloud.ui.screens.settings.TelegramStorageDestinationScreen
+import com.hmashik.nexacloud.ui.theme.LocalAppUiStyle
 import com.hmashik.nexacloud.ui.screens.telegram.CloudGalleryScreen
 import com.hmashik.nexacloud.ui.screens.telegram.LinkedChatBrowserScreen
 import com.hmashik.nexacloud.ui.screens.telegram.PrivateVaultScreen
 import com.hmashik.nexacloud.ui.screens.telegram.TelegramScreen
 import com.hmashik.nexacloud.ui.screens.tools.ActivityTimelineScreen
 import com.hmashik.nexacloud.ui.screens.tools.ApkManagerScreen
+import com.hmashik.nexacloud.ui.screens.tools.AppStorageManagerScreen
 import com.hmashik.nexacloud.ui.screens.tools.AutomationRulesScreen
 import com.hmashik.nexacloud.ui.screens.tools.CloudReconciliationScreen
 import com.hmashik.nexacloud.ui.screens.tools.DocumentScannerScreen
@@ -112,6 +116,8 @@ import com.hmashik.nexacloud.ui.screens.tools.StorageAnalyzerScreen
 import com.hmashik.nexacloud.ui.screens.tools.ToolsHubScreen
 import com.hmashik.nexacloud.ui.screens.tools.TransfersScreen
 import com.hmashik.nexacloud.ui.screens.tools.ZipToolsScreen
+import com.hmashik.nexacloud.ui.screens.people.PeopleAlbumDetailScreen
+import com.hmashik.nexacloud.ui.screens.people.PeopleAlbumsScreen
 import com.hmashik.nexacloud.ui.screens.viewer.ImageViewerEditorScreen
 import com.hmashik.nexacloud.ui.screens.viewer.InAppFileViewerScreen
 import com.hmashik.nexacloud.ui.theme.LocalAnimationsEnabled
@@ -153,7 +159,7 @@ class AppViewModel @Inject constructor(
     init {
         telegramAuthManager.start()
         viewModelScope.launch {
-            delay(1250L)
+            delay(380L)
             _splashCompleted.value = true
         }
         viewModelScope.launch {
@@ -255,6 +261,7 @@ private data class TopLevelTab(
     val route: AppRoute,
     val label: String,
     val icon: ImageVector,
+    val filledIcon: ImageVector,
     val testTag: String,
     val matchesDestination: (NavDestination?) -> Boolean
 )
@@ -354,6 +361,7 @@ private fun AuthenticatedMainHost(
             route = AppRoute.Home,
             label = strings.navHome,
             icon = NexaChiselIcons.House,
+            filledIcon = NexaChiselIcons.HouseFilled,
             testTag = "nav_home",
             matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Home>() } == true }
         ),
@@ -362,6 +370,7 @@ private fun AuthenticatedMainHost(
             route = AppRoute.Files(),
             label = strings.navFiles,
             icon = NexaChiselIcons.Folder,
+            filledIcon = NexaChiselIcons.FolderFilled,
             testTag = "nav_files",
             matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Files>() } == true }
         ),
@@ -370,6 +379,7 @@ private fun AuthenticatedMainHost(
             route = AppRoute.Telegram(),
             label = strings.navCloud,
             icon = Icons.AutoMirrored.Outlined.Send,
+            filledIcon = Icons.AutoMirrored.Outlined.Send,
             testTag = "nav_telegram",
             matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Telegram>() } == true }
         ),
@@ -378,6 +388,7 @@ private fun AuthenticatedMainHost(
             route = AppRoute.Search(),
             label = strings.navSearch,
             icon = NexaChiselIcons.Search,
+            filledIcon = NexaChiselIcons.SearchFilled,
             testTag = "nav_search",
             matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Search>() } == true }
         ),
@@ -386,6 +397,7 @@ private fun AuthenticatedMainHost(
             route = AppRoute.ToolsHub,
             label = strings.navTools,
             icon = NexaChiselIcons.GridTools,
+            filledIcon = NexaChiselIcons.GridToolsFilled,
             testTag = "nav_tools",
             matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.ToolsHub>() } == true }
         )
@@ -433,7 +445,7 @@ private fun AuthenticatedMainHost(
                                             )
                                         } else {
                                             Icon(
-                                                imageVector = tab.icon,
+                                                imageVector = if (selected) tab.filledIcon else tab.icon,
                                                 contentDescription = tab.label
                                             )
                                         }
@@ -498,28 +510,39 @@ private fun AuthenticatedMainHost(
                         },
                         modifier = Modifier.align(Alignment.BottomCenter)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            MaterialTheme.colorScheme.background.copy(alpha = 0.36f),
-                                            MaterialTheme.colorScheme.background.copy(alpha = 0.68f)
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.BottomCenter
-                        ) {
-                            FloatingBottomNavBar(
+                        val currentAppUiStyle = LocalAppUiStyle.current
+                        if (currentAppUiStyle == AppUiStyle.MATERIAL_3) {
+                            Material3BottomNavBar(
                                 selectedTabId = activeTab?.id ?: "home",
-                                isTelegramConnected = isTelegramConnected,
                                 onSelectTab = { tabId ->
-                                    val tab = topLevelTabs.firstOrNull { it.id == tabId } ?: return@FloatingBottomNavBar
+                                    val tab = topLevelTabs.firstOrNull { it.id == tabId } ?: return@Material3BottomNavBar
                                     navigateTopLevel(tab.route, preserveTabState = true)
                                 }
                             )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                MaterialTheme.colorScheme.background.copy(alpha = 0.36f),
+                                                MaterialTheme.colorScheme.background.copy(alpha = 0.68f)
+                                            )
+                                        )
+                                    ),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                FloatingBottomNavBar(
+                                    selectedTabId = activeTab?.id ?: "home",
+                                    isTelegramConnected = isTelegramConnected,
+                                    onSelectTab = { tabId ->
+                                        val tab = topLevelTabs.firstOrNull { it.id == tabId } ?: return@FloatingBottomNavBar
+                                        navigateTopLevel(tab.route, preserveTabState = true)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -641,7 +664,11 @@ private fun NexaNavHostContent(
                 onOpenMediaUploadBrowser = { targetFolderId ->
                     navController.navigate(AppRoute.MediaUploadBrowser(targetFolderId = targetFolderId))
                 },
-                onOpenTransfers = { navController.navigate(AppRoute.Transfers) }
+                onOpenTransfers = { navController.navigate(AppRoute.Transfers) },
+                onOpenPeopleAlbums = { navController.navigate(AppRoute.PeopleAlbums) },
+                onOpenPeopleAlbumDetail = { albumId ->
+                    navController.navigate(AppRoute.PeopleAlbumDetail(albumId = albumId))
+                }
             )
         }
 
@@ -709,7 +736,8 @@ private fun NexaNavHostContent(
                 onOpenSmartCategories = { navController.navigate(AppRoute.SmartCategories) },
                 onOpenActivityTimeline = { navController.navigate(AppRoute.ActivityTimeline) },
                 onOpenCloudReconciliation = { navController.navigate(AppRoute.CloudReconciliation) },
-                onOpenAutomationRules = { navController.navigate(AppRoute.AutomationRules) }
+                onOpenAutomationRules = { navController.navigate(AppRoute.AutomationRules) },
+                onOpenAppStorageManager = { navController.navigate(AppRoute.AppStorageManager) }
             )
         }
 
@@ -793,7 +821,19 @@ private fun NexaNavHostContent(
                 },
                 onOpenStorageDestination = {
                     navController.navigate(AppRoute.StorageDestination)
+                },
+                onOpenAppUiStyle = {
+                    navController.navigate(AppRoute.AppUiStyleSettings)
+                },
+                onOpenAppStorageManager = {
+                    navController.navigate(AppRoute.AppStorageManager)
                 }
+            )
+        }
+
+        composable<AppRoute.AppUiStyleSettings> {
+            AppUiStyleSettingsScreen(
+                onBack = { navController.popBackStack() }
             )
         }
 
@@ -817,7 +857,8 @@ private fun NexaNavHostContent(
                 onOpenDeviceFolder = { path ->
                     navController.popBackStack()
                     onNavigateTopLevel(AppRoute.Files(initialPath = path))
-                }
+                },
+                onOpenAppStorageManager = { navController.navigate(AppRoute.AppStorageManager) }
             )
         }
 
@@ -907,6 +948,28 @@ private fun NexaNavHostContent(
 
         composable<AppRoute.SecurityAndBackup> {
             SecurityAndBackupScreen(onBack = { navController.popBackStack() })
+        }
+
+        composable<AppRoute.PeopleAlbums> {
+            PeopleAlbumsScreen(
+                onBack = { navController.popBackStack() },
+                onOpenAlbumDetail = { albumId ->
+                    navController.navigate(AppRoute.PeopleAlbumDetail(albumId = albumId))
+                }
+            )
+        }
+
+        composable<AppRoute.PeopleAlbumDetail> { backStackEntry ->
+            val args = backStackEntry.toRoute<AppRoute.PeopleAlbumDetail>()
+            PeopleAlbumDetailScreen(
+                albumId = args.albumId,
+                onBack = { navController.popBackStack() },
+                onOpenImageViewer = openImageViewer
+            )
+        }
+
+        composable<AppRoute.AppStorageManager> {
+            AppStorageManagerScreen(onBack = { navController.popBackStack() })
         }
 
         composable<AppRoute.TelegramAuth> {

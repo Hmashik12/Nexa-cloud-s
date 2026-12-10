@@ -155,15 +155,24 @@ class TelegramDownloadService @Inject constructor(
 
     suspend fun fetchRecentSavedMessagesFiles(limit: Int = 50): List<DiscoveredSavedMessageFile> {
         val chatId = clientManager.ensureSavedMessagesChatId()
-        val messages = clientManager.sendSuspend(
-            TdApi.GetChatHistory(chatId, 0L, 0, limit, false)
-        )
+        return fetchRecentChatFiles(chatId, limit)
+    }
+
+    suspend fun fetchRecentChatFiles(chatId: Long, limit: Int = 100): List<DiscoveredSavedMessageFile> {
+        if (chatId == 0L) return emptyList()
+        val messages = runCatching {
+            clientManager.sendSuspend(
+                TdApi.GetChatHistory(chatId, 0L, 0, limit, false)
+            )
+        }.getOrNull() ?: return emptyList()
+
         val discovered = mutableListOf<DiscoveredSavedMessageFile>()
         messages.messages?.forEach { msg ->
             when (val content = msg.content) {
                 is TdApi.MessageDocument -> {
                     val caption = content.caption?.text.orEmpty()
                     if (!isNexaCloudMessageCaption(caption)) return@forEach
+                    val meta = extractCaptionMetadata(caption)
                     val doc = content.document
                     val file = doc?.document ?: return@forEach
                     discovered += DiscoveredSavedMessageFile(
@@ -171,32 +180,42 @@ class TelegramDownloadService @Inject constructor(
                         messageId = msg.id,
                         fileId = file.id,
                         remoteFileId = file.remote?.id.orEmpty(),
-                        fileName = doc.fileName?.takeIf { it.isNotBlank() } ?: "Document_${msg.id}",
-                        mimeType = doc.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream",
+                        fileName = meta.fileName.ifBlank { doc.fileName?.takeIf { it.isNotBlank() } ?: "Document_${msg.id}" },
+                        mimeType = meta.mimeType.ifBlank { doc.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream" },
                         sizeBytes = file.size,
                         timestampMs = msg.date.toLong() * 1000L,
-                        folderPath = parseFolderPathFromCaption(caption)
+                        folderPath = meta.folderPath,
+                        fileUuid = meta.fileUuid,
+                        folderId = meta.folderId,
+                        parentFolderId = meta.parentFolderId,
+                        sha256 = meta.sha256
                     )
                 }
                 is TdApi.MessagePhoto -> {
                     val caption = content.caption?.text.orEmpty()
                     if (!isNexaCloudMessageCaption(caption)) return@forEach
+                    val meta = extractCaptionMetadata(caption)
                     val best = content.photo?.sizes?.lastOrNull()?.photo ?: return@forEach
                     discovered += DiscoveredSavedMessageFile(
                         chatId = chatId,
                         messageId = msg.id,
                         fileId = best.id,
                         remoteFileId = best.remote?.id.orEmpty(),
-                        fileName = "Photo_${msg.id}.jpg",
-                        mimeType = "image/jpeg",
+                        fileName = meta.fileName.ifBlank { "Photo_${msg.id}.jpg" },
+                        mimeType = meta.mimeType.ifBlank { "image/jpeg" },
                         sizeBytes = best.size,
                         timestampMs = msg.date.toLong() * 1000L,
-                        folderPath = parseFolderPathFromCaption(caption)
+                        folderPath = meta.folderPath,
+                        fileUuid = meta.fileUuid,
+                        folderId = meta.folderId,
+                        parentFolderId = meta.parentFolderId,
+                        sha256 = meta.sha256
                     )
                 }
                 is TdApi.MessageVideo -> {
                     val caption = content.caption?.text.orEmpty()
                     if (!isNexaCloudMessageCaption(caption)) return@forEach
+                    val meta = extractCaptionMetadata(caption)
                     val vid = content.video
                     val file = vid?.video ?: return@forEach
                     discovered += DiscoveredSavedMessageFile(
@@ -204,16 +223,21 @@ class TelegramDownloadService @Inject constructor(
                         messageId = msg.id,
                         fileId = file.id,
                         remoteFileId = file.remote?.id.orEmpty(),
-                        fileName = vid.fileName?.takeIf { it.isNotBlank() } ?: "Video_${msg.id}.mp4",
-                        mimeType = vid.mimeType?.takeIf { it.isNotBlank() } ?: "video/mp4",
+                        fileName = meta.fileName.ifBlank { vid.fileName?.takeIf { it.isNotBlank() } ?: "Video_${msg.id}.mp4" },
+                        mimeType = meta.mimeType.ifBlank { vid.mimeType?.takeIf { it.isNotBlank() } ?: "video/mp4" },
                         sizeBytes = file.size,
                         timestampMs = msg.date.toLong() * 1000L,
-                        folderPath = parseFolderPathFromCaption(caption)
+                        folderPath = meta.folderPath,
+                        fileUuid = meta.fileUuid,
+                        folderId = meta.folderId,
+                        parentFolderId = meta.parentFolderId,
+                        sha256 = meta.sha256
                     )
                 }
                 is TdApi.MessageAudio -> {
                     val caption = content.caption?.text.orEmpty()
                     if (!isNexaCloudMessageCaption(caption)) return@forEach
+                    val meta = extractCaptionMetadata(caption)
                     val aud = content.audio
                     val file = aud?.audio ?: return@forEach
                     discovered += DiscoveredSavedMessageFile(
@@ -221,11 +245,15 @@ class TelegramDownloadService @Inject constructor(
                         messageId = msg.id,
                         fileId = file.id,
                         remoteFileId = file.remote?.id.orEmpty(),
-                        fileName = aud.fileName?.takeIf { it.isNotBlank() } ?: "Audio_${msg.id}.mp3",
-                        mimeType = aud.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mpeg",
+                        fileName = meta.fileName.ifBlank { aud.fileName?.takeIf { it.isNotBlank() } ?: "Audio_${msg.id}.mp3" },
+                        mimeType = meta.mimeType.ifBlank { aud.mimeType?.takeIf { it.isNotBlank() } ?: "audio/mpeg" },
                         sizeBytes = file.size,
                         timestampMs = msg.date.toLong() * 1000L,
-                        folderPath = parseFolderPathFromCaption(caption)
+                        folderPath = meta.folderPath,
+                        fileUuid = meta.fileUuid,
+                        folderId = meta.folderId,
+                        parentFolderId = meta.parentFolderId,
+                        sha256 = meta.sha256
                     )
                 }
                 else -> Unit
@@ -237,27 +265,78 @@ class TelegramDownloadService @Inject constructor(
     companion object {
         fun isNexaCloudMessageCaption(caption: String?): Boolean {
             if (caption.isNullOrBlank()) return false
-            return caption.contains("#NexaCloud") ||
-                (caption.contains("NexaCloud •") && caption.contains("UUID:"))
+            return caption.contains("#NEXACLOUD_FILE", ignoreCase = true) ||
+                caption.contains("#NEXAFILE", ignoreCase = true) ||
+                caption.contains("#NexaCloud", ignoreCase = true) ||
+                (caption.contains("NexaCloud", ignoreCase = true) && caption.contains("UUID:", ignoreCase = true)) ||
+                (caption.contains("UUID:", ignoreCase = true) && caption.contains("SHA-256:", ignoreCase = true))
         }
 
-        /**
-         * Extracts the "Folder: A/B/C" path that NexaCloud embeds in its upload captions so a
-         * synced file can be recreated inside its original folder tree instead of at the root.
-         * Returns an empty string for legacy uploads (or root-level files) that carry no path.
-         */
-        fun parseFolderPathFromCaption(caption: String?): String {
-            if (caption.isNullOrBlank()) return ""
-            return caption.lineSequence()
-                .firstOrNull { it.trim().startsWith("Folder:", ignoreCase = true) }
-                ?.substringAfter(':')
-                ?.trim()
-                ?.trim('/')
-                ?.takeIf { it.isNotBlank() }
-                ?: ""
+        fun extractCaptionMetadata(caption: String?): CaptionMetadata {
+            if (caption.isNullOrBlank()) return CaptionMetadata()
+            val lines = caption.lineSequence().map { it.trim() }.toList()
+            var fileUuid = ""
+            var folderId = ""
+            var parentFolderId = ""
+            var fileName = ""
+            var mimeType = ""
+            var sha256 = ""
+            var folderPath = ""
+
+            for (line in lines) {
+                val lower = line.lowercase()
+                when {
+                    lower.startsWith("id:") -> fileUuid = line.substringAfter(':').trim()
+                    lower.startsWith("uuid:") -> fileUuid = line.substringAfter(':').trim()
+                    lower.startsWith("folder:") -> {
+                        val value = line.substringAfter(':').trim()
+                        if (value.startsWith("fld_") || value == "root") {
+                            folderId = value
+                        } else {
+                            folderPath = value
+                        }
+                    }
+                    lower.startsWith("parent:") -> parentFolderId = line.substringAfter(':').trim()
+                    lower.startsWith("name:") -> fileName = line.substringAfter(':').trim()
+                    lower.startsWith("type:") -> mimeType = line.substringAfter(':').trim()
+                    lower.startsWith("sha256:") -> sha256 = line.substringAfter(':').trim()
+                    lower.startsWith("sha-256:") -> sha256 = line.substringAfter(':').trim()
+                }
+            }
+            if (fileUuid.isBlank() && caption.contains("#NEXAFILE", ignoreCase = true)) {
+                val parts = caption.split("\\s+".toRegex())
+                for (part in parts) {
+                    if (part.startsWith("id:")) fileUuid = part.removePrefix("id:")
+                    if (part.startsWith("p:")) folderPath = part.removePrefix("p:")
+                    if (part.startsWith("s:")) sha256 = part.removePrefix("s:")
+                }
+            }
+
+            return CaptionMetadata(
+                fileUuid = fileUuid,
+                folderId = folderId,
+                parentFolderId = parentFolderId,
+                fileName = fileName,
+                mimeType = mimeType,
+                sha256 = sha256,
+                folderPath = folderPath
+            )
         }
+
+        fun parseFolderPathFromCaption(caption: String?): String =
+            extractCaptionMetadata(caption).folderPath
     }
 }
+
+data class CaptionMetadata(
+    val fileUuid: String = "",
+    val folderId: String = "",
+    val parentFolderId: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val sha256: String = "",
+    val folderPath: String = ""
+)
 
 data class DiscoveredSavedMessageFile(
     val chatId: Long,
@@ -268,5 +347,9 @@ data class DiscoveredSavedMessageFile(
     val mimeType: String,
     val sizeBytes: Long,
     val timestampMs: Long,
-    val folderPath: String = ""
+    val folderPath: String = "",
+    val fileUuid: String = "",
+    val folderId: String = "",
+    val parentFolderId: String = "",
+    val sha256: String = ""
 )

@@ -6,9 +6,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.InstallMobile
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +64,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +94,7 @@ import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.ui.components.ConfirmDeleteDialog
 import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.screens.tools.shareLocalPathOrUri
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaWarning
 import com.hmashik.nexacloud.utils.FileUtils
 import kotlinx.coroutines.Dispatchers
@@ -113,29 +119,38 @@ fun InAppFileViewerScreen(
     val zipEntries by viewModel.zipEntries.collectAsStateWithLifecycle()
     val apkMeta by viewModel.apkMetadata.collectAsStateWithLifecycle()
     val resolvedApkFile by viewModel.resolvedApkFile.collectAsStateWithLifecycle()
+    val activeItem by viewModel.activeItem.collectAsStateWithLifecycle()
+    val siblingState by viewModel.siblingState.collectAsStateWithLifecycle()
+    val styleTokens = LocalAppStyleTokens.current
 
-    val isContentUri = remember(filePath) { filePath.startsWith("content://") }
-    val file = remember(filePath) { if (isContentUri) null else File(filePath) }
-    val isReadable = remember(filePath) { FileUtils.isPathOrUriReadable(context, filePath) }
-    val fileLengthBytes = remember(filePath) { FileUtils.resolveLength(context, filePath) }
-    val resolvedName = remember(filePath, title) {
-        title.ifBlank {
-            if (isContentUri) FileUtils.queryDisplayName(context, android.net.Uri.parse(filePath))
+    val activePath = activeItem?.filePath ?: filePath
+    val activeTitle = activeItem?.title ?: title
+    val activeMime = activeItem?.mimeType ?: mimeType
+    val activeUuid = activeItem?.cloudFileUuid ?: cloudFileUuid
+
+    val isContentUri = remember(activePath) { activePath.startsWith("content://") }
+    val file = remember(activePath) { if (isContentUri) null else File(activePath) }
+    val isReadable = remember(activePath) { FileUtils.isPathOrUriReadable(context, activePath) }
+    val fileLengthBytes = remember(activePath) { FileUtils.resolveLength(context, activePath) }
+    val resolvedName = remember(activePath, activeTitle) {
+        activeTitle.ifBlank {
+            if (isContentUri) FileUtils.queryDisplayName(context, android.net.Uri.parse(activePath))
             else file?.name.orEmpty()
         }
     }
-    val category = remember(mimeType, resolvedName) {
-        CloudFile.categorizeMimeAndName(mimeType, resolvedName)
+    val category = remember(activeMime, resolvedName) {
+        CloudFile.categorizeMimeAndName(activeMime, resolvedName)
     }
-    val ext = remember(filePath, resolvedName) {
+    val ext = remember(activePath, resolvedName) {
         (file?.extension?.ifBlank { resolvedName.substringAfterLast('.', "") }
             ?: resolvedName.substringAfterLast('.', "")).lowercase()
     }
     val isFavorite = cloudFile?.isFavorite ?: isDeviceFav
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(filePath, cloudFileUuid, resolvedName) {
-        viewModel.loadFile(filePath, cloudFileUuid, resolvedName)
+    LaunchedEffect(filePath, cloudFileUuid, title, mimeType) {
+        viewModel.loadFile(filePath, cloudFileUuid, title, mimeType)
     }
 
     Scaffold(
@@ -159,7 +174,7 @@ fun InAppFileViewerScreen(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable { onBack() }
                         .testTag("inapp_viewer_back")
@@ -183,33 +198,89 @@ fun InAppFileViewerScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = { viewModel.toggleFavorite(filePath) }) {
+                IconButton(
+                    onClick = { showInfoDialog = true },
+                    modifier = Modifier.testTag("inapp_viewer_info")
+                ) {
+                    Icon(Icons.Outlined.Info, contentDescription = "File details")
+                }
+                IconButton(
+                    onClick = { viewModel.toggleFavorite(activePath) },
+                    modifier = Modifier.testTag("inapp_viewer_favorite")
+                ) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
                         contentDescription = "Favorite",
                         tint = if (isFavorite) NexaWarning else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                IconButton(onClick = {
-                    viewModel.saveToDeviceFolder(filePath, resolvedName, category)
-                }) {
+                IconButton(
+                    onClick = { viewModel.saveToDeviceFolder(activePath, resolvedName, category) },
+                    modifier = Modifier.testTag("inapp_viewer_save")
+                ) {
                     Icon(Icons.Outlined.SaveAlt, contentDescription = "Save to device NexaCloud folder")
                 }
-                IconButton(onClick = {
-                    if (isReadable) {
-                        shareLocalPathOrUri(context, filePath, mimeType.ifBlank { "*/*" }, resolvedName)
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        if (isReadable) {
+                            shareLocalPathOrUri(context, activePath, activeMime.ifBlank { "*/*" }, resolvedName)
+                        }
+                    },
+                    modifier = Modifier.testTag("inapp_viewer_share")
+                ) {
                     Icon(Icons.Outlined.Share, contentDescription = "Share file")
                 }
-                IconButton(onClick = {
-                    if (prefs.confirmBeforeDeleting) {
-                        showDeleteConfirm = true
-                    } else {
-                        viewModel.deleteFile(filePath, onDeleted = onBack)
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        if (prefs.confirmBeforeDeleting) {
+                            showDeleteConfirm = true
+                        } else {
+                            viewModel.deleteFile(activePath, onDeleted = onBack)
+                        }
+                    },
+                    modifier = Modifier.testTag("inapp_viewer_delete")
+                ) {
                     Icon(Icons.Outlined.Delete, contentDescription = "Delete file", tint = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            if (siblingState.totalCount > 1 && category != FileCategory.VIDEOS && category != FileCategory.AUDIO) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { viewModel.navigateSibling(-1) },
+                        enabled = siblingState.hasPrevious,
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("viewer_sibling_prev")
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = null)
+                        Text("Prev")
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "${siblingState.currentIndex + 1} of ${siblingState.totalCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.navigateSibling(1) },
+                        enabled = siblingState.hasNext,
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("viewer_sibling_next")
+                    ) {
+                        Text("Next")
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
+                    }
                 }
             }
 
@@ -223,11 +294,11 @@ fun InAppFileViewerScreen(
                 }
             } else {
                 when {
-                    ext == "pdf" || mimeType.contains("pdf", ignoreCase = true) -> {
-                        InAppPdfViewer(pathOrUri = filePath, modifier = Modifier.weight(1f))
+                    ext == "pdf" || activeMime.contains("pdf", ignoreCase = true) -> {
+                        InAppPdfViewer(pathOrUri = activePath, modifier = Modifier.weight(1f))
                     }
                     category == FileCategory.IMAGES -> {
-                        val imgModel: Any = if (isContentUri) android.net.Uri.parse(filePath) else file!!
+                        val imgModel: Any = if (isContentUri) android.net.Uri.parse(activePath) else file!!
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -242,7 +313,7 @@ fun InAppFileViewerScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(20.dp))
+                                    .clip(RoundedCornerShape(styleTokens.cardCornerRadius))
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             Row(
@@ -250,7 +321,7 @@ fun InAppFileViewerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { viewModel.saveToDeviceFolder(filePath, resolvedName, category) },
+                                    onClick = { viewModel.saveToDeviceFolder(activePath, resolvedName, category) },
                                     shape = CircleShape,
                                     modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
@@ -259,7 +330,7 @@ fun InAppFileViewerScreen(
                                     Text("Save to Phone")
                                 }
                                 Button(
-                                    onClick = { onOpenImageEditor(filePath, resolvedName, cloudFileUuid) },
+                                    onClick = { onOpenImageEditor(activePath, resolvedName, activeUuid) },
                                     shape = CircleShape,
                                     modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
@@ -272,21 +343,25 @@ fun InAppFileViewerScreen(
                     }
                     category == FileCategory.VIDEOS -> {
                         Media3VideoPlayer(
-                            filePath = filePath,
-                            onSaveToPhone = { viewModel.saveToDeviceFolder(filePath, resolvedName, category) },
-                            modifier = Modifier.weight(1f)
+                            filePath = activePath,
+                            onSaveToPhone = { viewModel.saveToDeviceFolder(activePath, resolvedName, category) },
+                            modifier = Modifier.weight(1f),
+                            onPreviousMedia = if (siblingState.hasPrevious) ({ viewModel.navigateSibling(-1) }) else null,
+                            onNextMedia = if (siblingState.hasNext) ({ viewModel.navigateSibling(1) }) else null
                         )
                     }
                     category == FileCategory.AUDIO -> {
                         Media3AudioPlayer(
-                            filePath = filePath,
+                            filePath = activePath,
                             title = resolvedName,
-                            onSaveToPhone = { viewModel.saveToDeviceFolder(filePath, resolvedName, category) },
-                            modifier = Modifier.weight(1f)
+                            onSaveToPhone = { viewModel.saveToDeviceFolder(activePath, resolvedName, category) },
+                            modifier = Modifier.weight(1f),
+                            onPreviousMedia = if (siblingState.hasPrevious) ({ viewModel.navigateSibling(-1) }) else null,
+                            onNextMedia = if (siblingState.hasNext) ({ viewModel.navigateSibling(1) }) else null
                         )
                     }
-                    ext == "apk" || mimeType == "application/vnd.android.package-archive" -> {
-                        val apkTarget = resolvedApkFile ?: file ?: File(filePath)
+                    ext == "apk" || activeMime == "application/vnd.android.package-archive" -> {
+                        val apkTarget = resolvedApkFile ?: file ?: File(activePath)
                         InAppApkViewer(
                             file = apkTarget,
                             meta = apkMeta,
@@ -298,7 +373,7 @@ fun InAppFileViewerScreen(
                         InAppZipViewer(
                             displayName = resolvedName,
                             entries = zipEntries,
-                            onExtract = { viewModel.extractZipToDownloads(filePath) },
+                            onExtract = { viewModel.extractZipToDownloads(activePath) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -313,10 +388,10 @@ fun InAppFileViewerScreen(
                         InAppGenericFileCard(
                             displayName = resolvedName,
                             sizeBytes = fileLengthBytes,
-                            pathLabel = filePath,
-                            mimeType = mimeType,
-                            onSaveToPhone = { viewModel.saveToDeviceFolder(filePath, resolvedName, category) },
-                            onShare = { shareLocalPathOrUri(context, filePath, mimeType.ifBlank { "*/*" }, resolvedName) },
+                            pathLabel = activePath,
+                            mimeType = activeMime,
+                            onSaveToPhone = { viewModel.saveToDeviceFolder(activePath, resolvedName, category) },
+                            onShare = { shareLocalPathOrUri(context, activePath, activeMime.ifBlank { "*/*" }, resolvedName) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -330,7 +405,46 @@ fun InAppFileViewerScreen(
             title = "Delete file?",
             message = "Are you sure you want to remove \"$resolvedName\"?",
             onDismiss = { showDeleteConfirm = false },
-            onConfirm = { viewModel.deleteFile(filePath, onDeleted = onBack) }
+            onConfirm = { viewModel.deleteFile(activePath, onDeleted = onBack) }
+        )
+    }
+
+    if (showInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showInfoDialog = false },
+            shape = RoundedCornerShape(styleTokens.dialogCornerRadius),
+            title = { Text("File Details", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Name: $resolvedName", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Category: ${category.label}", style = MaterialTheme.typography.bodySmall)
+                    Text("MIME Type: ${activeMime.ifBlank { "Unknown" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Size: ${FileUtils.formatBytes(fileLengthBytes)}", style = MaterialTheme.typography.bodySmall)
+                    val modifiedMs = file?.takeIf { it.exists() }?.lastModified() ?: cloudFile?.modifiedAt ?: 0L
+                    if (modifiedMs > 0L) {
+                        Text("Modified: ${FileUtils.formatDateTime(modifiedMs)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    cloudFile?.let { cf ->
+                        if (cf.sha256.isNotBlank()) {
+                            Text(
+                                "SHA-256: ${cf.sha256.take(16)}…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = activePath,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showInfoDialog = false }) { Text("Close") }
+            }
         )
     }
 }
@@ -338,12 +452,17 @@ fun InAppFileViewerScreen(
 @Composable
 private fun InAppPdfViewer(pathOrUri: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val styleTokens = LocalAppStyleTokens.current
     var pageIndex by remember { mutableIntStateOf(0) }
     var pageCount by remember { mutableIntStateOf(0) }
     var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var scale by remember { mutableFloatStateOf(1f) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = scale > 1.05f) {
+        scale = 1f
+    }
 
     LaunchedEffect(pathOrUri, pageIndex) {
         isLoading = true
@@ -388,8 +507,15 @@ private fun InAppPdfViewer(pathOrUri: String, modifier: Modifier = Modifier) {
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(styleTokens.cardCornerRadius))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            scale = if (scale > 1.05f) 1f else 2.2f
+                        }
+                    )
+                }
                 .pointerInput(Unit) {
                     detectTransformGestures { _, _, zoom, _ ->
                         scale = (scale * zoom).coerceIn(1f, 3.5f)
@@ -411,6 +537,24 @@ private fun InAppPdfViewer(pathOrUri: String, modifier: Modifier = Modifier) {
                     )
                 }
             }
+            if (scale > 1.05f) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .clickable { scale = 1f }
+                        .testTag("pdf_zoom_reset_pill")
+                ) {
+                    Text(
+                        text = "${String.format("%.1f", scale)}x • Tap to reset",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
         }
 
         if (pageCount > 0) {
@@ -424,20 +568,28 @@ private fun InAppPdfViewer(pathOrUri: String, modifier: Modifier = Modifier) {
                 OutlinedButton(
                     onClick = { if (pageIndex > 0) pageIndex-- },
                     enabled = pageIndex > 0,
-                    shape = CircleShape
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("pdf_prev_page")
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous page")
                     Text("Prev")
                 }
-                Text(
-                    text = "Page ${pageIndex + 1} of $pageCount",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = "Page ${pageIndex + 1} of $pageCount",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
                 OutlinedButton(
                     onClick = { if (pageIndex < pageCount - 1) pageIndex++ },
                     enabled = pageIndex < pageCount - 1,
-                    shape = CircleShape
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("pdf_next_page")
                 ) {
                     Text("Next")
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next page")

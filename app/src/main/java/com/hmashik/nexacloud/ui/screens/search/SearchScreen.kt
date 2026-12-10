@@ -73,10 +73,12 @@ import com.hmashik.nexacloud.ui.components.FilePreviewDialog
 import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.Nexa3DFolderIcon
 import com.hmashik.nexacloud.ui.components.NexaChiselIcons
+import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.SearchScreenSkeleton
 import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.screens.files.formatDeviceDisplayName
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaWarning
 import com.hmashik.nexacloud.ui.theme.parseFolderColor
 import com.hmashik.nexacloud.utils.ApkInstallerHelper
@@ -96,6 +98,7 @@ fun SearchScreen(
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(initialFilter, cloudOnly) {
@@ -461,17 +464,13 @@ fun SearchScreen(
                         )
                     }
                     items(state.matchingFolders, key = { "sfld_${it.id}" }) { folder ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = nexaSurfaceBorder(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .clickable {
-                                    if (state.query.isNotBlank()) viewModel.submitSearchQuery(state.query)
-                                    onOpenCloudFolder(folder.id)
-                                }
+                        NexaGlassCard(
+                            shape = RoundedCornerShape(tokens.cardCornerRadius),
+                            onClick = {
+                                if (state.query.isNotBlank()) viewModel.submitSearchQuery(state.query)
+                                onOpenCloudFolder(folder.id)
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -514,46 +513,42 @@ fun SearchScreen(
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = nexaSurfaceBorder(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .clickable {
-                                if (state.query.isNotBlank()) viewModel.submitSearchQuery(state.query)
-                                when (item) {
-                                    is UnifiedSearchItem.Cloud -> {
-                                        val cached = item.file.localCachedPath?.let { File(it) }?.takeIf { it.exists() }
-                                        val isApk = ApkInstallerHelper.isApkFile(item.name, item.mimeType)
-                                        if (cached != null) {
-                                            if (isApk) {
-                                                ApkInstallerHelper.installApkWithFeedback(context, cached)
-                                            } else if (item.file.category == FileCategory.IMAGES) {
-                                                onOpenImageViewer(cached.absolutePath, item.name, item.file.uuid)
-                                            } else {
-                                                onOpenInAppFileViewer(cached.absolutePath, item.name, item.mimeType, item.file.uuid)
-                                            }
-                                        } else if (item.file.category == FileCategory.IMAGES || isApk) {
-                                            downloadPromptFile = item.file
+                    NexaGlassCard(
+                        shape = RoundedCornerShape(tokens.cardCornerRadius),
+                        onClick = {
+                            if (state.query.isNotBlank()) viewModel.submitSearchQuery(state.query)
+                            when (item) {
+                                is UnifiedSearchItem.Cloud -> {
+                                    val cached = item.file.localCachedPath?.let { File(it) }?.takeIf { it.exists() }
+                                    val isApk = ApkInstallerHelper.isApkFile(item.name, item.mimeType)
+                                    if (cached != null) {
+                                        if (isApk) {
+                                            ApkInstallerHelper.installApkWithFeedback(context, cached)
+                                        } else if (item.file.category == FileCategory.IMAGES) {
+                                            onOpenImageViewer(cached.absolutePath, item.name, item.file.uuid)
                                         } else {
-                                            previewFile = item.file
+                                            onOpenInAppFileViewer(cached.absolutePath, item.name, item.mimeType, item.file.uuid)
                                         }
+                                    } else if (item.file.category == FileCategory.IMAGES || isApk) {
+                                        downloadPromptFile = item.file
+                                    } else {
+                                        previewFile = item.file
                                     }
-                                    is UnifiedSearchItem.Device -> {
-                                        viewModel.resolveDevicePathForViewing(item.item) { playablePath ->
-                                            if (ApkInstallerHelper.isApkFile(item.name, item.mimeType)) {
-                                                ApkInstallerHelper.installApkWithFeedback(context, File(playablePath))
-                                            } else if (item.item.category == FileCategory.IMAGES) {
-                                                onOpenImageViewer(playablePath, item.name, "")
-                                            } else {
-                                                onOpenInAppFileViewer(playablePath, item.name, item.mimeType, "")
-                                            }
+                                }
+                                is UnifiedSearchItem.Device -> {
+                                    viewModel.resolveDevicePathForViewing(item.item) { playablePath ->
+                                        if (ApkInstallerHelper.isApkFile(item.name, item.mimeType)) {
+                                            ApkInstallerHelper.installApkWithFeedback(context, File(playablePath))
+                                        } else if (item.item.category == FileCategory.IMAGES) {
+                                            onOpenImageViewer(playablePath, item.name, "")
+                                        } else {
+                                            onOpenInAppFileViewer(playablePath, item.name, item.mimeType, "")
                                         }
                                     }
                                 }
                             }
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier

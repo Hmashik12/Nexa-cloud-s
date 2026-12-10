@@ -767,11 +767,20 @@ class TransferRepository @Inject constructor(
                 }
             }
         }
-        listOf("viewer_temp", "apk_share", "image_cache").forEach { dirName ->
+        listOf(
+            "viewer_temp",
+            "apk_share",
+            "image_cache",
+            "vault_view",
+            "vault_import_stage",
+            "vault_restore_stage",
+            "doc_scan_temp"
+        ).forEach { dirName ->
             val dir = File(context.cacheDir, dirName)
             if (dir.exists()) {
+                val maxAge = if (dirName.startsWith("vault_")) 0L else cutoffMillis
                 dir.listFiles()?.forEach { child ->
-                    if (child.lastModified() < cutoffMillis) {
+                    if (maxAge == 0L || child.lastModified() < maxAge) {
                         runCatching { child.deleteRecursively() }
                     }
                 }

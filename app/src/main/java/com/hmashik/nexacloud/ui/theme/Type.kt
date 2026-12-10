@@ -11,14 +11,15 @@ import com.hmashik.nexacloud.R
 val PlusJakartaSansFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold)
 )
 
 val InterFamily = FontFamily(
     Font(R.font.inter, FontWeight.Normal),
     Font(R.font.inter, FontWeight.Medium),
-    Font(R.font.inter, FontWeight.SemiBold)
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold)
 )
 
 val JetBrainsMonoFamily = FontFamily(
@@ -29,8 +30,8 @@ val JetBrainsMonoFamily = FontFamily(
 val NotoSansBengaliFamily = FontFamily(
     Font(R.font.noto_sans_bengali, FontWeight.Normal),
     Font(R.font.noto_sans_bengali, FontWeight.Medium),
-    Font(R.font.noto_sans_bengali, FontWeight.SemiBold),
-    Font(R.font.noto_sans_bengali, FontWeight.Bold)
+    Font(R.font.noto_sans_bengali_semibold, FontWeight.SemiBold),
+    Font(R.font.noto_sans_bengali_bold, FontWeight.Bold)
 )
 
 fun buildNexaTypography(languageCode: String = "en"): Typography {
@@ -56,40 +57,40 @@ fun buildNexaTypography(languageCode: String = "en"): Typography {
         ),
         headlineMedium = TextStyle(
             fontFamily = displayFamily,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             fontSize = 24.sp,
             lineHeight = if (isBengali) 36.sp else 32.sp,
             letterSpacing = if (isBengali) 0.sp else (-0.25).sp
         ),
         headlineSmall = TextStyle(
             fontFamily = displayFamily,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             fontSize = 20.sp,
             lineHeight = if (isBengali) 30.sp else 28.sp
         ),
         titleLarge = TextStyle(
             fontFamily = displayFamily,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             fontSize = 18.sp,
             lineHeight = if (isBengali) 28.sp else 26.sp
         ),
         titleMedium = TextStyle(
             fontFamily = displayFamily,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.Bold,
             fontSize = 16.sp,
             lineHeight = if (isBengali) 26.sp else 24.sp,
             letterSpacing = 0.1.sp
         ),
         titleSmall = TextStyle(
             fontFamily = bodyFamily,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
             lineHeight = if (isBengali) 22.sp else 20.sp,
             letterSpacing = 0.1.sp
         ),
         bodyLarge = TextStyle(
             fontFamily = bodyFamily,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             fontSize = 15.sp,
             lineHeight = if (isBengali) 25.sp else 23.sp
         ),
@@ -107,21 +108,21 @@ fun buildNexaTypography(languageCode: String = "en"): Typography {
         ),
         labelLarge = TextStyle(
             fontFamily = bodyFamily,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
             lineHeight = if (isBengali) 22.sp else 20.sp,
             letterSpacing = if (isBengali) 0.sp else 0.1.sp
         ),
         labelMedium = TextStyle(
             fontFamily = bodyFamily,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 12.sp,
             lineHeight = if (isBengali) 19.sp else 17.sp,
             letterSpacing = if (isBengali) 0.sp else 0.3.sp
         ),
         labelSmall = TextStyle(
             fontFamily = monoFamily,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
             lineHeight = if (isBengali) 18.sp else 16.sp,
             letterSpacing = if (isBengali) 0.sp else 0.2.sp

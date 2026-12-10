@@ -1,15 +1,21 @@
 package com.hmashik.nexacloud.ui.screens.home
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hmashik.nexacloud.data.local.PersonAlbum
+import com.hmashik.nexacloud.data.local.PersonAlbumDao
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
+import com.hmashik.nexacloud.data.local.toDomain
 import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
 import com.hmashik.nexacloud.data.repository.FileRepository
+import com.hmashik.nexacloud.data.repository.PeopleAlbumScanner
 import com.hmashik.nexacloud.data.repository.TransferRepository
 import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.CloudFolder
 import com.hmashik.nexacloud.domain.model.DeviceStorageBreakdown
+import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.UserPreferences
 import com.hmashik.nexacloud.firebase.sync.SyncRepository
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthManager
@@ -20,6 +26,7 @@ import com.hmashik.nexacloud.ui.components.NexaFeedbackController
 import com.hmashik.nexacloud.utils.StorageCleanupSuggestion
 import com.hmashik.nexacloud.utils.analyzeStorageSuggestions
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +44,9 @@ data class HomeUiState(
     val rootFolders: List<CloudFolder> = emptyList(),
     val folderFileCounts: Map<String, Int> = emptyMap(),
     val recentCloudFiles: List<CloudFile> = emptyList(),
+    val peopleAlbums: List<PersonAlbum> = emptyList(),
+    val peopleAlbumsEnabled: Boolean = false,
+    val faceScanProgress: Pair<Int, Int>? = null,
     val deviceStorage: DeviceStorageBreakdown = DeviceStorageBreakdown(),
     val cleanupSuggestion: StorageCleanupSuggestion? = null,
     val showFileExtensions: Boolean = true,
@@ -48,12 +58,15 @@ data class HomeUiState(
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val fileRepository: FileRepository,
     private val transferRepository: TransferRepository,
     private val deviceStorageRepository: DeviceStorageRepository,
     private val telegramAuthManager: TelegramAuthManager,
     private val syncRepository: SyncRepository,
     private val telegramDownloadService: TelegramDownloadService,
+    private val personAlbumDao: PersonAlbumDao,
+    private val peopleAlbumScanner: PeopleAlbumScanner,
     private val preferencesDataStore: PreferencesDataStore,
     private val feedbackController: NexaFeedbackController
 ) : ViewModel() {
@@ -61,6 +74,7 @@ class HomeViewModel @Inject constructor(
     private val deviceBreakdown = MutableStateFlow(DeviceStorageBreakdown())
     private val isSyncing = MutableStateFlow(false)
     private val deviceLoadedFlow = MutableStateFlow(false)
+    private val faceScanProgressFlow = MutableStateFlow<Pair<Int, Int>?>(null)
 
     init {
         refreshDeviceStorage()
@@ -74,7 +88,9 @@ class HomeViewModel @Inject constructor(
         preferencesDataStore.preferencesFlow,
         isSyncing,
         deviceLoadedFlow,
-        transferRepository.observeActiveTransferCount()
+        transferRepository.observeActiveTransferCount(),
+        personAlbumDao.observeAllPersonAlbums(),
+        faceScanProgressFlow
     ) { arr ->
         val tgStep = arr[0] as TelegramAuthStep
         @Suppress("UNCHECKED_CAST")
@@ -86,6 +102,10 @@ class HomeViewModel @Inject constructor(
         val syncing = arr[5] as Boolean
         val deviceLoaded = arr[6] as Boolean
         val activeTransfers = arr[7] as Int
+        @Suppress("UNCHECKED_CAST")
+        val peopleEntities = arr[8] as List<com.hmashik.nexacloud.data.local.PersonAlbumEntity>
+        @Suppress("UNCHECKED_CAST")
+        val scanProgress = arr[9] as Pair<Int, Int>?
 
         val visibleFolders = folders.filter { !it.isDeleted }
         val counts = files.groupingBy { it.folderId }.eachCount()
@@ -104,6 +124,9 @@ class HomeViewModel @Inject constructor(
             rootFolders = visibleFolders.filter { it.parentId == CloudFile.ROOT_FOLDER_ID },
             folderFileCounts = counts,
             recentCloudFiles = files.sortedByDescending { it.uploadedAt }.take(5),
+            peopleAlbums = peopleEntities.map { it.toDomain() },
+            peopleAlbumsEnabled = prefs.peopleAlbumsEnabled,
+            faceScanProgress = scanProgress,
             deviceStorage = storage,
             cleanupSuggestion = suggestion,
             showFileExtensions = prefs.showFileExtensions,
@@ -209,52 +232,49 @@ class HomeViewModel @Inject constructor(
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
-            feedbackController.showSyncToast("Syncing Telegram Cloud…")
-            var discovered = 0
+            feedbackController.showSyncToast("Syncing folder-aware Telegram Cloud…")
             runCatching {
-                syncRepository.triggerManualSync()
-                if (telegramAuthManager.authStep.value is TelegramAuthStep.Ready) {
-                    val existing = fileRepository.getExistingMessageIds()
-                    val remoteSaved = telegramDownloadService.fetchRecentSavedMessagesFiles()
-                    val deviceId = preferencesDataStore.getOrCreateDeviceId()
-                    for (item in remoteSaved) {
-                        if (item.messageId !in existing) {
-                            val targetFolderId = runCatching { fileRepository.findOrCreateFolderPath(item.folderPath) }
-                                .getOrDefault(CloudFile.ROOT_FOLDER_ID)
-                            fileRepository.registerUploadedFile(
-                                CloudFile(
-                                    uuid = UUID.randomUUID().toString(),
-                                    originalName = item.fileName,
-                                    displayName = item.fileName,
-                                    mimeType = item.mimeType,
-                                    sizeBytes = item.sizeBytes,
-                                    sha256 = "",
-                                    folderId = targetFolderId,
-                                    telegramChatId = item.chatId,
-                                    telegramMessageId = item.messageId,
-                                    telegramFileId = item.fileId,
-                                    telegramRemoteFileId = item.remoteFileId,
-                                    uploadedAt = item.timestampMs,
-                                    modifiedAt = item.timestampMs,
-                                    uploadedDeviceId = deviceId,
-                                    revision = 1L,
-                                    syncPending = true
-                                )
-                            )
-                            discovered++
-                        }
-                    }
+                fileRepository.performFolderAwareCloudSync(limitPerChat = 100)
+            }.onSuccess { stats ->
+                if (stats.errors.isNotEmpty() && stats.newFilesDiscovered == 0 && stats.foldersSynced == 0) {
+                    feedbackController.showErrorToast(stats.errors.first())
+                } else {
+                    feedbackController.showSyncSuccessDialog(stats) { syncCloudNow() }
                 }
-            }.onSuccess {
-                feedbackController.showSuccessDialog(
-                    "Cloud Sync Complete",
-                    if (discovered > 0) "Synced metadata and discovered $discovered new file(s) from Telegram Cloud."
-                    else "Your Telegram Cloud is fully synchronized."
-                )
             }.onFailure { err ->
                 feedbackController.showErrorToast(err.localizedMessage ?: "Cloud sync failed.")
             }
             isSyncing.value = false
+        }
+    }
+
+    fun rescanPeopleAlbums() {
+        if (faceScanProgressFlow.value != null) return
+        viewModelScope.launch {
+            faceScanProgressFlow.value = 0 to 0
+            preferencesDataStore.setPeopleAlbumsEnabled(true)
+            runCatching {
+                val images = deviceStorageRepository.queryMediaFiles(FileCategory.IMAGES)
+                if (images.isEmpty()) 0
+                else peopleAlbumScanner.scanAndPersistPersonAlbums(
+                    context = context,
+                    mediaItems = images,
+                    personAlbumDao = personAlbumDao,
+                    maxImagesToScan = 180,
+                    onProgress = { scanned, total ->
+                        faceScanProgressFlow.value = scanned to total
+                    }
+                ).count { !it.isHidden }
+            }.onSuccess { count ->
+                if (count > 0) {
+                    feedbackController.showSuccessToast("Grouped faces into $count on-device album(s)")
+                } else {
+                    feedbackController.showInfoToast("No recognizable faces found in recent photos.")
+                }
+            }.onFailure { err ->
+                feedbackController.showErrorToast(err.localizedMessage ?: "Face scan failed.")
+            }
+            faceScanProgressFlow.value = null
         }
     }
 }

@@ -59,7 +59,9 @@ class UploadWorker @AssistedInject constructor(
                 return Result.retry()
             }
 
-            val destinationLabel = prefs.storageDestinationTitle.ifBlank { "Saved Messages" }
+            val folderObj = runCatching { fileRepository.getFolderById(task.folderId) }.getOrNull()
+            val destinationLabel = folderObj?.name
+                ?: prefs.storageDestinationTitle.ifBlank { com.hmashik.nexacloud.domain.model.UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE }
             val notifId = taskId.hashCode()
             if (prefs.uploadNotificationsEnabled) {
                 runCatching {
@@ -95,13 +97,26 @@ class UploadWorker @AssistedInject constructor(
             } else {
                 var lastNotifTime = 0L
                 var lastNotifPct = -1
+                val resolvedChatId = if (task.folderId == CloudFile.ROOT_FOLDER_ID && prefs.storageDestinationChatId != 0L) {
+                    prefs.storageDestinationChatId
+                } else {
+                    fileRepository.getOrInitializeFolderTelegramChat(task.folderId)
+                        .takeIf { it != 0L }
+                        ?: prefs.storageDestinationChatId.takeIf { it != 0L }
+                }
+
+                val parentFolderId = folderObj?.parentId ?: CloudFile.ROOT_FOLDER_ID
+
                 val res = telegramUploadService.uploadToDestination(
-                    targetChatId = prefs.storageDestinationChatId.takeIf { it != 0L },
+                    targetChatId = resolvedChatId,
                     localFilePath = task.localTempPath,
                     displayName = task.fileName,
                     fileUuid = task.fileUuid,
                     sha256 = task.sha256,
-                    folderPath = runCatching { fileRepository.folderPathFor(task.folderId) }.getOrDefault("")
+                    folderPath = runCatching { fileRepository.folderPathFor(task.folderId) }.getOrDefault(""),
+                    folderId = task.folderId,
+                    parentFolderId = parentFolderId,
+                    mimeType = task.mimeType
                 ) { progress ->
                     val latest = transferDao.getUploadTask(taskId)
                     if (latest != null && (latest.status == TransferStatus.PAUSED.name || latest.status == TransferStatus.CANCELLED.name)) {

@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmashik.nexacloud.domain.model.AppIconPack
+import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.security.BiometricAuthHelper
 import com.hmashik.nexacloud.ui.components.BackdropBlurController
 import com.hmashik.nexacloud.ui.components.LocalBackdropBlurController
@@ -140,6 +142,8 @@ class MainActivity : FragmentActivity() {
             ) {
                 NexaCloudTheme(
                     themeMode = prefs.themeMode,
+                    appUiStyle = AppUiStyle.fromId(prefs.appUiStyle),
+                    appIconPack = AppIconPack.fromId(prefs.appIconPackId),
                     themePresetId = prefs.themePresetId,
                     customAccentColorHex = prefs.customAccentColorHex,
                     useDynamicColors = prefs.useDynamicColors,

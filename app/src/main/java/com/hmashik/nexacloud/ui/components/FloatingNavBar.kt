@@ -61,24 +61,29 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.theme.LocalAnimationsEnabled
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaTelegramBlue
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 
 data class FloatingNavItem(
     val id: String,
     val label: String,
     val icon: ImageVector,
+    val filledIcon: ImageVector,
     val testTag: String,
     val isTelegramTab: Boolean = false
 )
 
 val NexaBottomTabs = listOf(
-    FloatingNavItem("home", "Home", NexaChiselIcons.House, "nav_home"),
-    FloatingNavItem("files", "Files", NexaChiselIcons.Folder, "nav_files"),
-    FloatingNavItem("cloud", "Cloud", Icons.AutoMirrored.Outlined.Send, "nav_telegram", isTelegramTab = true),
-    FloatingNavItem("search", "Search", NexaChiselIcons.Search, "nav_search"),
-    FloatingNavItem("tools", "Tools", NexaChiselIcons.GridTools, "nav_tools")
+    FloatingNavItem("home", "Home", NexaChiselIcons.House, NexaChiselIcons.HouseFilled, "nav_home"),
+    FloatingNavItem("files", "Files", NexaChiselIcons.Folder, NexaChiselIcons.FolderFilled, "nav_files"),
+    FloatingNavItem("cloud", "Cloud", Icons.AutoMirrored.Outlined.Send, Icons.AutoMirrored.Outlined.Send, "nav_telegram", isTelegramTab = true),
+    FloatingNavItem("search", "Search", NexaChiselIcons.Search, NexaChiselIcons.SearchFilled, "nav_search"),
+    FloatingNavItem("tools", "Tools", NexaChiselIcons.GridTools, NexaChiselIcons.GridToolsFilled, "nav_tools")
 )
 
 /**
@@ -127,28 +132,16 @@ fun TelegramCloudNavIcon(
             close()
         }
 
-        if (selected) {
-            drawPath(path = cloudPath, color = tint, style = Fill)
-            drawPath(path = planePath, color = Color.Transparent, blendMode = BlendMode.Clear, style = Fill)
-            drawLine(
-                color = tint,
-                start = Offset(w * 0.49f, h * 0.57f),
-                end = Offset(w * 0.65f, h * 0.41f),
-                strokeWidth = strokePx * 0.75f,
-                cap = StrokeCap.Round
-            )
-        } else {
-            drawPath(
-                path = cloudPath,
-                color = tint,
-                style = Stroke(width = strokePx, cap = StrokeCap.Square, join = StrokeJoin.Miter)
-            )
-            drawPath(
-                path = planePath,
-                color = tint,
-                style = Stroke(width = strokePx * 0.85f, cap = StrokeCap.Square, join = StrokeJoin.Miter)
-            )
-        }
+        drawPath(
+            path = cloudPath,
+            color = tint,
+            style = Stroke(width = strokePx, cap = StrokeCap.Square, join = StrokeJoin.Miter)
+        )
+        drawPath(
+            path = planePath,
+            color = tint,
+            style = Stroke(width = strokePx * 0.85f, cap = StrokeCap.Square, join = StrokeJoin.Miter)
+        )
     }
 }
 
@@ -163,17 +156,19 @@ fun FloatingBottomNavBar(
     val unusedTelegramConnected = isTelegramConnected
     val animationsEnabled = LocalAnimationsEnabled.current
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.background.luminance() < 0.5f
+    val isLiquidGlass = tokens.style == AppUiStyle.LIQUID_GLASS
 
     val glassTopTarget = lerp(
         colorScheme.surfaceContainerHigh,
         Color.White,
-        if (isDark) 0.08f else 0.42f
-    ).copy(alpha = if (isDark) 0.68f else 0.72f)
-    val glassBottomTarget = colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.82f)
-    val glassAccentSheenTarget = colorScheme.primary.copy(alpha = if (isDark) 0.14f else 0.10f)
-    val borderTopTarget = if (isDark) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.88f)
+        if (isDark) (if (isLiquidGlass) 0.14f else 0.08f) else (if (isLiquidGlass) 0.56f else 0.42f)
+    ).copy(alpha = if (isLiquidGlass) (if (isDark) 0.58f else 0.68f) else (if (isDark) 0.78f else 0.84f))
+    val glassBottomTarget = colorScheme.surface.copy(alpha = if (isLiquidGlass) (if (isDark) 0.66f else 0.74f) else (if (isDark) 0.88f else 0.90f))
+    val glassAccentSheenTarget = colorScheme.primary.copy(alpha = if (isLiquidGlass) (if (isDark) 0.22f else 0.15f) else (if (isDark) 0.12f else 0.08f))
+    val borderTopTarget = if (isDark) Color.White.copy(alpha = if (isLiquidGlass) 0.34f else 0.20f) else Color.White.copy(alpha = 0.92f)
     val borderBottomTarget = colorScheme.outline.copy(alpha = if (isDark) 0.52f else 0.46f)
 
     val animDuration = if (animationsEnabled) 280 else 0
@@ -192,11 +187,11 @@ fun FloatingBottomNavBar(
 
     val localizedTabs = remember(strings) {
         listOf(
-            FloatingNavItem("home", strings.navHome, NexaChiselIcons.House, "nav_home"),
-            FloatingNavItem("files", strings.navFiles, NexaChiselIcons.Folder, "nav_files"),
-            FloatingNavItem("cloud", strings.navCloud, Icons.AutoMirrored.Outlined.Send, "nav_telegram", isTelegramTab = true),
-            FloatingNavItem("search", strings.navSearch, NexaChiselIcons.Search, "nav_search"),
-            FloatingNavItem("tools", strings.navTools, NexaChiselIcons.GridTools, "nav_tools")
+            FloatingNavItem("home", strings.navHome, NexaChiselIcons.House, NexaChiselIcons.HouseFilled, "nav_home"),
+            FloatingNavItem("files", strings.navFiles, NexaChiselIcons.Folder, NexaChiselIcons.FolderFilled, "nav_files"),
+            FloatingNavItem("cloud", strings.navCloud, Icons.AutoMirrored.Outlined.Send, Icons.AutoMirrored.Outlined.Send, "nav_telegram", isTelegramTab = true),
+            FloatingNavItem("search", strings.navSearch, NexaChiselIcons.Search, NexaChiselIcons.SearchFilled, "nav_search"),
+            FloatingNavItem("tools", strings.navTools, NexaChiselIcons.GridTools, NexaChiselIcons.GridToolsFilled, "nav_tools")
         )
     }
 
@@ -356,7 +351,7 @@ fun FloatingBottomNavBar(
                                 horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
-                                    imageVector = tab.icon,
+                                    imageVector = if (selected) tab.filledIcon else tab.icon,
                                     contentDescription = tab.label,
                                     tint = iconTint,
                                     modifier = Modifier.size(22.dp)
@@ -386,6 +381,61 @@ fun FloatingBottomNavBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun Material3BottomNavBar(
+    selectedTabId: String,
+    onSelectTab: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val localizedTabs = remember(strings) {
+        listOf(
+            FloatingNavItem("home", strings.navHome, NexaChiselIcons.House, NexaChiselIcons.HouseFilled, "nav_home"),
+            FloatingNavItem("files", strings.navFiles, NexaChiselIcons.Folder, NexaChiselIcons.FolderFilled, "nav_files"),
+            FloatingNavItem("cloud", strings.navCloud, Icons.AutoMirrored.Outlined.Send, Icons.AutoMirrored.Outlined.Send, "nav_telegram", isTelegramTab = true),
+            FloatingNavItem("search", strings.navSearch, NexaChiselIcons.Search, NexaChiselIcons.SearchFilled, "nav_search"),
+            FloatingNavItem("tools", strings.navTools, NexaChiselIcons.GridTools, NexaChiselIcons.GridToolsFilled, "nav_tools")
+        )
+    }
+    NavigationBar(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 3.dp
+    ) {
+        localizedTabs.forEach { tab ->
+            val selected = selectedTabId == tab.id
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelectTab(tab.id) },
+                icon = {
+                    if (tab.isTelegramTab) {
+                        TelegramCloudNavIcon(
+                            selected = selected,
+                            tint = androidx.compose.material3.LocalContentColor.current,
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (selected) tab.filledIcon else tab.icon,
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                },
+                label = {
+                    Text(
+                        text = tab.label,
+                        maxLines = 1,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                },
+                modifier = Modifier.testTag(tab.testTag)
+            )
         }
     }
 }

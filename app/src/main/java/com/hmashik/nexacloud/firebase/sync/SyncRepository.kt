@@ -85,7 +85,8 @@ private data class SyncFolderPayload(
     val createdAt: Long,
     val modifiedAt: Long,
     val revision: Long,
-    val isDeleted: Boolean
+    val isDeleted: Boolean,
+    val telegramChatId: Long = 0L
 )
 
 @Serializable
@@ -544,7 +545,8 @@ class SyncRepository @Inject constructor(
                             modifiedAt = f.modifiedAt,
                             revision = f.revision,
                             isDeleted = f.isDeleted,
-                            syncPending = false
+                            syncPending = false,
+                            telegramChatId = f.telegramChatId
                         )
                         rtdbService.upsertFolder(uid, domain)
                         folderDao.upsert(domain.toEntity())
@@ -652,7 +654,8 @@ class SyncRepository @Inject constructor(
             createdAt = folder.createdAt,
             modifiedAt = folder.modifiedAt,
             revision = folder.revision,
-            isDeleted = folder.isDeleted
+            isDeleted = folder.isDeleted,
+            telegramChatId = folder.telegramChatId
         )
         syncQueueDao.enqueue(
             SyncQueueEntity(

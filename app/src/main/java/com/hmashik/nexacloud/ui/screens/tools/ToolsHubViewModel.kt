@@ -390,13 +390,16 @@ class ToolsHubViewModel @Inject constructor(
         viewModelScope.launch {
             _isBusy.value = true
             var restored = 0
+            var failed = 0
+            var firstError: String? = null
             _recycleBinItems.value
                 .filter { "d:${it.trashedPath}" in selected }
                 .forEach { item ->
                     deviceStorageRepository.restoreFromRecycleBin(item)
                         .onSuccess { restored++ }
                         .onFailure { err ->
-                            feedbackController.showErrorToast(err.localizedMessage ?: "Restore failed for ${item.name}.")
+                            failed++
+                            if (firstError == null) firstError = err.localizedMessage ?: "Restore failed for ${item.name}"
                         }
                 }
             cloudRecycleBinFiles.value
@@ -405,15 +408,24 @@ class ToolsHubViewModel @Inject constructor(
                     runCatching { fileRepository.restoreFromRecycleBin(file) }
                         .onSuccess { restored++ }
                         .onFailure { err ->
-                            feedbackController.showErrorToast(err.localizedMessage ?: "Restore failed for ${file.displayName}.")
+                            failed++
+                            if (firstError == null) firstError = err.localizedMessage ?: "Restore failed for ${file.displayName}"
                         }
                 }
             _selectedBinKeys.value = emptySet()
             _isBusy.value = false
-            if (restored > 0) {
-                feedbackController.showRestoreToast("Restored $restored item(s) from Recycle Bin")
-            } else {
-                feedbackController.showErrorToast("Nothing was restored.")
+            when {
+                failed == 0 && restored > 0 ->
+                    feedbackController.showRestoreToast("Restored $restored item(s) from Recycle Bin")
+                restored > 0 && failed > 0 ->
+                    feedbackController.showWarningToast(
+                        "Restored $restored item(s), $failed failed${firstError?.let { ": $it" } ?: ""}"
+                    )
+                failed > 0 ->
+                    feedbackController.showErrorToast(
+                        "Failed to restore $failed item(s)${firstError?.let { ": $it" } ?: ""}"
+                    )
+                else -> feedbackController.showInfoToast("No matching items were restored.")
             }
             loadRecycleBin()
         }
@@ -425,13 +437,16 @@ class ToolsHubViewModel @Inject constructor(
         viewModelScope.launch {
             _isBusy.value = true
             var erased = 0
+            var failed = 0
+            var firstError: String? = null
             _recycleBinItems.value
                 .filter { "d:${it.trashedPath}" in selected }
                 .forEach { item ->
                     deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
                         .onSuccess { erased++ }
                         .onFailure { err ->
-                            feedbackController.showErrorToast(err.localizedMessage ?: "Delete failed for ${item.name}.")
+                            failed++
+                            if (firstError == null) firstError = err.localizedMessage ?: "Delete failed for ${item.name}"
                         }
                 }
             cloudRecycleBinFiles.value
@@ -440,13 +455,70 @@ class ToolsHubViewModel @Inject constructor(
                     fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
                         .onSuccess { erased++ }
                         .onFailure { err ->
-                            feedbackController.showErrorToast(err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram.")
+                            failed++
+                            if (firstError == null) {
+                                firstError = err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram"
+                            }
                         }
                 }
             _selectedBinKeys.value = emptySet()
             _isBusy.value = false
-            if (erased > 0) {
-                feedbackController.showDeleteToast("Permanently deleted $erased item(s)")
+            when {
+                failed == 0 && erased > 0 ->
+                    feedbackController.showDeleteToast("Permanently deleted $erased item(s)")
+                erased > 0 && failed > 0 ->
+                    feedbackController.showWarningToast(
+                        "Deleted $erased item(s), $failed failed${firstError?.let { ": $it" } ?: ""}"
+                    )
+                failed > 0 ->
+                    feedbackController.showErrorToast(
+                        "Failed to delete $failed item(s)${firstError?.let { ": $it" } ?: ""}"
+                    )
+                else -> feedbackController.showInfoToast("Nothing was deleted.")
+            }
+            loadRecycleBin()
+        }
+    }
+
+    fun emptyCurrentBin(isCloudTab: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            var erased = 0
+            var failed = 0
+            var firstError: String? = null
+            if (isCloudTab) {
+                cloudRecycleBinFiles.value.forEach { file ->
+                    fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                        .onSuccess { erased++ }
+                        .onFailure { err ->
+                            failed++
+                            if (firstError == null) firstError = err.localizedMessage ?: "Failed to delete ${file.displayName}"
+                        }
+                }
+            } else {
+                _recycleBinItems.value.forEach { item ->
+                    deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
+                        .onSuccess { erased++ }
+                        .onFailure { err ->
+                            failed++
+                            if (firstError == null) firstError = err.localizedMessage ?: "Failed to delete ${item.name}"
+                        }
+                }
+            }
+            _selectedBinKeys.value = emptySet()
+            _isBusy.value = false
+            when {
+                failed == 0 && erased > 0 ->
+                    feedbackController.showDeleteToast("Emptied Recycle Bin ($erased item(s) deleted)")
+                erased > 0 && failed > 0 ->
+                    feedbackController.showWarningToast(
+                        "Deleted $erased item(s), $failed failed${firstError?.let { ": $it" } ?: ""}"
+                    )
+                failed > 0 ->
+                    feedbackController.showErrorToast(
+                        "Failed to empty bin${firstError?.let { ": $it" } ?: ""}"
+                    )
+                else -> feedbackController.showInfoToast("Recycle Bin is already empty.")
             }
             loadRecycleBin()
         }

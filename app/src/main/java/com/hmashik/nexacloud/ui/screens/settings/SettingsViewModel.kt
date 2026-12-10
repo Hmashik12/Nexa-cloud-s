@@ -232,7 +232,7 @@ class SettingsViewModel @Inject constructor(
     fun addAnotherTelegramAccount(onOpenAuth: () -> Unit) {
         viewModelScope.launch {
             val newDir = "tdlib_db_acct_${System.currentTimeMillis()}"
-            telegramAuthManager.switchAccountDirectory(newDir)
+            telegramAuthManager.startAddAccountSession(newDir)
             onOpenAuth()
         }
     }
@@ -245,10 +245,10 @@ class SettingsViewModel @Inject constructor(
                 StorageDestinationChat(
                     chatId = 0L,
                     title = UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE,
-                    type = StorageDestinationType.SAVED_MESSAGES,
+                    type = StorageDestinationType.OWN_GROUP,
                     isOwnerOrAdmin = true,
                     canSendMessages = true,
-                    isDefaultSavedMessages = true
+                    isDefaultSavedMessages = false
                 )
             )
             return
@@ -282,10 +282,12 @@ class SettingsViewModel @Inject constructor(
                 username = chat.username
             )
             feedbackController.showSuccessToast(
-                if (chat.isDefaultSavedMessages) {
-                    "Uploads set to Saved Messages (Default)"
+                if (chat.chatId == 0L && !chat.isDefaultSavedMessages) {
+                    "Root storage set to ${UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE} (Folder-Aware)"
+                } else if (chat.isDefaultSavedMessages) {
+                    "Root destination set to Saved Messages"
                 } else {
-                    "New uploads will save to ${chat.title}"
+                    "Root uploads will save to ${chat.title}"
                 }
             )
         }
@@ -294,7 +296,7 @@ class SettingsViewModel @Inject constructor(
     fun resetStorageDestinationToDefault() {
         viewModelScope.launch {
             preferencesDataStore.resetStorageDestinationToDefault()
-            feedbackController.showRestoreToast("Reset upload destination to Saved Messages")
+            feedbackController.showRestoreToast("Reset upload destination to ${UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE}")
         }
     }
 
@@ -346,6 +348,14 @@ class SettingsViewModel @Inject constructor(
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { preferencesDataStore.setThemeMode(mode) }
+    }
+
+    suspend fun persistAppUiStyle(styleId: String) {
+        preferencesDataStore.setAppUiStyle(styleId)
+    }
+
+    fun setAppIconPack(packId: String) {
+        viewModelScope.launch { preferencesDataStore.setAppIconPackId(packId) }
     }
 
     fun setThemePreset(presetId: String, customAccentHex: String? = null) {
@@ -526,7 +536,7 @@ class SettingsViewModel @Inject constructor(
         if (isRebuildingIndex.value) return
         viewModelScope.launch {
             isRebuildingIndex.value = true
-            feedbackController.showInfoToast("Rebuilding device & cloud index…")
+            feedbackController.showInfoToast("Rebuilding device & folder-aware cloud index…")
             var mediaIndexed = 0
             var cloudAdded = 0
             runCatching {
@@ -536,36 +546,8 @@ class SettingsViewModel @Inject constructor(
                 mediaIndexed = imgs.size + vids.size + auds.size
 
                 if (uiState.value.telegramUser != null) {
-                    val existingIds = fileRepository.getExistingMessageIds()
-                    val remoteSaved = telegramDownloadService.fetchRecentSavedMessagesFiles()
-                    val deviceId = preferencesDataStore.getOrCreateDeviceId()
-                    for (item in remoteSaved) {
-                        if (item.messageId !in existingIds) {
-                            val targetFolderId = runCatching { fileRepository.findOrCreateFolderPath(item.folderPath) }
-                                .getOrDefault(CloudFile.ROOT_FOLDER_ID)
-                            fileRepository.registerUploadedFile(
-                                CloudFile(
-                                    uuid = UUID.randomUUID().toString(),
-                                    originalName = item.fileName,
-                                    displayName = item.fileName,
-                                    mimeType = item.mimeType,
-                                    sizeBytes = item.sizeBytes,
-                                    sha256 = "",
-                                    folderId = targetFolderId,
-                                    telegramChatId = item.chatId,
-                                    telegramMessageId = item.messageId,
-                                    telegramFileId = item.fileId,
-                                    telegramRemoteFileId = item.remoteFileId,
-                                    uploadedAt = item.timestampMs,
-                                    modifiedAt = item.timestampMs,
-                                    uploadedDeviceId = deviceId,
-                                    revision = 1L,
-                                    syncPending = true
-                                )
-                            )
-                            cloudAdded++
-                        }
-                    }
+                    val syncStats = fileRepository.performFolderAwareCloudSync(limitPerChat = 80)
+                    cloudAdded = syncStats.newFilesDiscovered
                 }
                 if (uiState.value.firebaseUser != null) {
                     syncRepository.triggerManualSync()
@@ -574,7 +556,7 @@ class SettingsViewModel @Inject constructor(
             }.onSuccess {
                 feedbackController.showSuccessDialog(
                     title = "File Index Rebuilt",
-                    message = "Indexed $mediaIndexed local media items and discovered $cloudAdded new Telegram Cloud file(s)."
+                    message = "Indexed $mediaIndexed local media items and discovered $cloudAdded new Telegram Cloud file(s) with folder mapping preserved."
                 )
             }.onFailure { err ->
                 feedbackController.showErrorToast(err.localizedMessage ?: "Index rebuild failed.")

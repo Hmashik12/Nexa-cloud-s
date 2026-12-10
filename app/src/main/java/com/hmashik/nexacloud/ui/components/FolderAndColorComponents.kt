@@ -1,5 +1,6 @@
 package com.hmashik.nexacloud.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -25,20 +26,54 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Eco
+import androidx.compose.material.icons.outlined.EmojiEvents
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.FlightTakeoff
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Laptop
+import androidx.compose.material.icons.outlined.LocalCafe
+import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.NightlightRound
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -94,9 +129,91 @@ enum class FolderIconPreset(
     }
 }
 
+private val customAwesomeIconMap: List<Pair<List<String>, ImageVector>> = listOf(
+    listOf("heart", "love", "favorite", "fav") to Icons.Outlined.FavoriteBorder,
+    listOf("star", "starred", "highlight") to NexaChiselIcons.Star,
+    listOf("game", "gamepad", "gaming", "esports", "play") to Icons.Outlined.SportsEsports,
+    listOf("code", "dev", "developer", "programming", "script") to Icons.Outlined.Code,
+    listOf("terminal", "shell", "cli", "console") to Icons.Outlined.Terminal,
+    listOf("laptop", "computer", "pc", "desktop") to Icons.Outlined.Laptop,
+    listOf("camera", "photo", "selfie", "portrait") to Icons.Outlined.CameraAlt,
+    listOf("film", "movie", "cinema", "video") to Icons.Outlined.Movie,
+    listOf("headphone", "headphones", "podcast", "audio") to Icons.Outlined.Headphones,
+    listOf("music", "song", "melody", "beat") to Icons.Outlined.MusicNote,
+    listOf("book", "books", "reading", "library", "novel") to Icons.Outlined.MenuBook,
+    listOf("cloud", "sky", "backup") to Icons.Outlined.Cloud,
+    listOf("lock", "vault", "secret", "private") to Icons.Outlined.Lock,
+    listOf("key", "password", "token") to Icons.Outlined.Key,
+    listOf("shield", "security", "safe", "guard") to Icons.Outlined.Shield,
+    listOf("rocket", "launch", "space", "startup") to Icons.Outlined.RocketLaunch,
+    listOf("fire", "flame", "hot", "trending") to Icons.Outlined.LocalFireDepartment,
+    listOf("bolt", "flash", "zap", "fast", "lightning") to Icons.Outlined.Bolt,
+    listOf("gift", "present", "birthday") to Icons.Outlined.CardGiftcard,
+    listOf("home", "house", "family") to Icons.Outlined.Home,
+    listOf("work", "briefcase", "office", "job", "business") to Icons.Outlined.Work,
+    listOf("wallet", "money", "bank", "cash", "finance") to Icons.Outlined.AccountBalanceWallet,
+    listOf("shop", "shopping", "cart", "store") to Icons.Outlined.ShoppingCart,
+    listOf("plane", "flight", "travel", "trip") to Icons.Outlined.FlightTakeoff,
+    listOf("globe", "world", "earth", "web") to Icons.Outlined.Public,
+    listOf("car", "auto", "drive", "vehicle") to Icons.Outlined.DirectionsCar,
+    listOf("coffee", "cafe", "tea", "food") to Icons.Outlined.LocalCafe,
+    listOf("gym", "fitness", "health", "sport") to Icons.Outlined.FitnessCenter,
+    listOf("leaf", "eco", "nature", "plant", "green") to Icons.Outlined.Eco,
+    listOf("sun", "day", "summer") to Icons.Outlined.WbSunny,
+    listOf("moon", "night", "dark") to Icons.Outlined.NightlightRound,
+    listOf("school", "study", "graduation", "college", "edu") to Icons.Outlined.School,
+    listOf("android", "apk", "app", "mobile") to Icons.Outlined.Android,
+    listOf("archive", "zip", "box", "package") to Icons.Outlined.Inventory2,
+    listOf("doc", "docs", "file", "pdf", "note", "notes") to Icons.Outlined.Description,
+    listOf("user", "users", "people", "group", "friends") to Icons.Outlined.Groups,
+    listOf("pet", "pets", "cat", "dog", "paw") to Icons.Outlined.Pets,
+    listOf("art", "brush", "design", "palette", "paint") to Icons.Outlined.Palette,
+    listOf("crown", "trophy", "award", "vip", "gem", "diamond") to Icons.Outlined.EmojiEvents,
+    listOf("download", "inbox", "saved") to Icons.Outlined.Download,
+    listOf("bookmark", "tag", "pin") to Icons.Outlined.Bookmark,
+    listOf("tools", "wrench", "build", "gear", "cog", "settings") to Icons.Outlined.Build
+)
+
+private val suggestedAwesomeIconTags = listOf(
+    "fa-heart", "fa-rocket", "fa-gamepad", "fa-code",
+    "fa-camera", "fa-book", "fa-crown", "fa-leaf"
+)
+
+fun normalizeCustomIconToken(raw: String): String {
+    return raw.trim()
+        .lowercase()
+        .removePrefix("custom:")
+        .replace(Regex("^(fa-solid|fa-regular|fa-light|fa-brands|fas|far|fal|fab)\\s+"), "")
+        .removePrefix("fa-")
+        .trim()
+}
+
+fun resolveFolderGlyph(iconName: String?): ImageVector? {
+    val raw = iconName?.trim().orEmpty()
+    if (raw.isEmpty() || raw.equals("default", ignoreCase = true)) return null
+    val presetMatch = FolderIconPreset.entries.firstOrNull {
+        it.id.equals(raw, ignoreCase = true)
+    }
+    if (presetMatch != null && presetMatch != FolderIconPreset.DEFAULT) {
+        return presetMatch.icon
+    }
+    val token = normalizeCustomIconToken(raw)
+    if (token.isEmpty()) return null
+    customAwesomeIconMap.firstOrNull { (keys, _) ->
+        keys.any { key -> token == key || token.contains(key) }
+    }?.let { return it.second }
+    return Icons.Outlined.StarOutline
+}
+
+fun isCustomFolderIconName(iconName: String?): Boolean {
+    val raw = iconName?.trim().orEmpty()
+    if (raw.isEmpty() || raw.equals("default", ignoreCase = true)) return false
+    return FolderIconPreset.entries.none { it.id.equals(raw, ignoreCase = true) }
+}
+
 /**
  * Crisp 3D folder icon rendered with generous optical bounds, layered back tab, inner sheet,
- * beveled front body gradient, specular rim highlight, and optional centered preset glyph.
+ * beveled front body gradient, specular rim highlight, and optional preset or custom icon glyph.
  */
 @Composable
 fun Nexa3DFolderIcon(
@@ -108,7 +225,7 @@ fun Nexa3DFolderIcon(
     val darkerBack = lerp(color, Color.Black, 0.24f)
     val lighterTop = lerp(color, Color.White, 0.28f)
     val bottomBody = lerp(color, Color.Black, 0.12f)
-    val preset = FolderIconPreset.fromId(iconName)
+    val resolvedGlyph = remember(iconName) { resolveFolderGlyph(iconName) }
     val glyphTint = if (color.luminance() > 0.62f) Color(0xFF1F2937).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.92f)
 
     Box(
@@ -119,7 +236,6 @@ fun Nexa3DFolderIcon(
             val w = this.size.width
             val h = this.size.height
 
-            // Soft drop shadow underneath
             drawRoundRect(
                 color = Color.Black.copy(alpha = 0.14f),
                 topLeft = Offset(w * 0.05f, h * 0.84f),
@@ -127,7 +243,6 @@ fun Nexa3DFolderIcon(
                 cornerRadius = CornerRadius(w * 0.07f, w * 0.07f)
             )
 
-            // Back folder tab & upper flap (full optical width/height)
             val tabPath = Path().apply {
                 val left = w * 0.025f
                 val right = w * 0.975f
@@ -148,7 +263,6 @@ fun Nexa3DFolderIcon(
             }
             drawPath(path = tabPath, color = darkerBack)
 
-            // Crisp paper sheet peeking out inside folder
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.94f),
                 topLeft = Offset(w * 0.10f, h * 0.24f),
@@ -156,7 +270,6 @@ fun Nexa3DFolderIcon(
                 cornerRadius = CornerRadius(w * 0.05f, w * 0.05f)
             )
 
-            // Front beveled body with crisp 3D gradient
             val bodyTop = h * 0.30f
             val bodyHeight = h * 0.59f
             val radius = w * 0.13f
@@ -171,7 +284,6 @@ fun Nexa3DFolderIcon(
                 cornerRadius = CornerRadius(radius, radius)
             )
 
-            // Top specular rim highlight
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.42f),
                 topLeft = Offset(w * 0.06f, bodyTop + h * 0.015f),
@@ -179,8 +291,7 @@ fun Nexa3DFolderIcon(
                 cornerRadius = CornerRadius(h * 0.02f, h * 0.02f)
             )
 
-            if (preset == FolderIconPreset.DEFAULT) {
-                // Subtle embossed crease bar when using classic folder look
+            if (resolvedGlyph == null) {
                 drawRoundRect(
                     color = Color.White.copy(alpha = 0.26f),
                     topLeft = Offset(w * 0.13f, bodyTop + bodyHeight * 0.38f),
@@ -190,9 +301,9 @@ fun Nexa3DFolderIcon(
             }
         }
 
-        if (preset != FolderIconPreset.DEFAULT) {
+        if (resolvedGlyph != null) {
             Icon(
-                imageVector = preset.icon,
+                imageVector = resolvedGlyph,
                 contentDescription = null,
                 tint = glyphTint,
                 modifier = Modifier
@@ -203,6 +314,7 @@ fun Nexa3DFolderIcon(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FolderIconPickerSection(
     selectedIconName: String,
@@ -210,12 +322,61 @@ fun FolderIconPickerSection(
     onSelectIcon: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = "Folder Icon",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+    var showCustomInput by remember(selectedIconName) {
+        mutableStateOf(isCustomFolderIconName(selectedIconName))
+    }
+    var customIconQuery by remember(selectedIconName) {
+        mutableStateOf(
+            if (isCustomFolderIconName(selectedIconName)) {
+                selectedIconName.removePrefix("custom:")
+            } else {
+                ""
+            }
         )
+    }
+    val customPreviewIcon = remember(customIconQuery) {
+        resolveFolderGlyph(customIconQuery) ?: Icons.Outlined.StarOutline
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Folder Icon",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (showCustomInput || isCustomFolderIconName(selectedIconName)) {
+                    tintColor.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (showCustomInput || isCustomFolderIconName(selectedIconName)) tintColor
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { showCustomInput = !showCustomInput }
+                    .testTag("toggle_custom_folder_icon")
+            ) {
+                Text(
+                    text = if (showCustomInput) "Hide Custom" else "Custom Icon",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (showCustomInput || isCustomFolderIconName(selectedIconName)) tintColor
+                    else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                )
+            }
+        }
         Spacer(modifier = Modifier.height(10.dp))
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -236,7 +397,10 @@ fun FolderIconPickerSection(
                     ),
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectIcon(preset.id) }
+                        .clickable {
+                            showCustomInput = false
+                            onSelectIcon(preset.id)
+                        }
                         .testTag("folder_icon_${preset.id}")
                 ) {
                     Column(
@@ -253,9 +417,95 @@ fun FolderIconPickerSection(
                         Text(
                             text = preset.label,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                             color = if (selected) tintColor else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = showCustomInput) {
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Custom Awesome Icon Name",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = tintColor.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, tintColor.copy(alpha = 0.5f)),
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = customPreviewIcon,
+                                        contentDescription = "Custom icon live preview",
+                                        tint = tintColor,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = customIconQuery,
+                                onValueChange = { raw ->
+                                    customIconQuery = raw
+                                    val clean = normalizeCustomIconToken(raw)
+                                    if (clean.isNotEmpty()) {
+                                        onSelectIcon("custom:$clean")
+                                    }
+                                },
+                                placeholder = { Text("fa-heart, rocket, game, code") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("custom_folder_icon_input")
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            suggestedAwesomeIconTags.forEach { tag ->
+                                val token = normalizeCustomIconToken(tag)
+                                val active = normalizeCustomIconToken(selectedIconName) == token
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (active) tintColor else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            customIconQuery = tag
+                                            onSelectIcon("custom:$token")
+                                        }
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

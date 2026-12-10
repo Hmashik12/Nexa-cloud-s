@@ -128,7 +128,8 @@ data class FolderEntity(
     val modifiedAt: Long,
     val revision: Long,
     val isDeleted: Boolean,
-    val syncPending: Boolean
+    val syncPending: Boolean,
+    val telegramChatId: Long = 0L
 )
 
 fun FolderEntity.toDomain(): CloudFolder = CloudFolder(
@@ -141,7 +142,8 @@ fun FolderEntity.toDomain(): CloudFolder = CloudFolder(
     modifiedAt = modifiedAt,
     revision = revision,
     isDeleted = isDeleted,
-    syncPending = syncPending
+    syncPending = syncPending,
+    telegramChatId = telegramChatId
 )
 
 fun CloudFolder.toEntity(): FolderEntity = FolderEntity(
@@ -154,8 +156,55 @@ fun CloudFolder.toEntity(): FolderEntity = FolderEntity(
     modifiedAt = modifiedAt,
     revision = revision,
     isDeleted = isDeleted,
-    syncPending = syncPending
+    syncPending = syncPending,
+    telegramChatId = telegramChatId
 )
+
+@Entity(tableName = "person_albums")
+data class PersonAlbumEntity(
+    @PrimaryKey val id: String,
+    val displayName: String,
+    val coverImageUri: String? = null,
+    val matchingPathsCsv: String = "",
+    val photoCount: Int = 0,
+    val isHidden: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class PersonAlbum(
+    val id: String,
+    val displayName: String,
+    val coverImageUri: String? = null,
+    val matchingPaths: List<String> = emptyList(),
+    val photoCount: Int = 0,
+    val isHidden: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+fun PersonAlbumEntity.toDomain(): PersonAlbum = PersonAlbum(
+    id = id,
+    displayName = displayName,
+    coverImageUri = coverImageUri,
+    matchingPaths = matchingPathsCsv.split(";").map { it.trim() }.filter { it.isNotEmpty() },
+    photoCount = photoCount,
+    isHidden = isHidden,
+    createdAt = createdAt,
+    updatedAt = updatedAt
+)
+
+fun PersonAlbum.toEntity(): PersonAlbumEntity = PersonAlbumEntity(
+    id = id,
+    displayName = displayName,
+    coverImageUri = coverImageUri,
+    matchingPathsCsv = matchingPaths.joinToString(";"),
+    photoCount = photoCount,
+    isHidden = isHidden,
+    createdAt = createdAt,
+    updatedAt = updatedAt
+)
+
 
 @Entity(tableName = "upload_tasks")
 data class UploadTaskEntity(
@@ -461,3 +510,41 @@ fun LoginActivityEntity.toDomain(): LoginActivityItem = LoginActivityItem(
     status = status,
     isSuspicious = isSuspicious
 )
+
+@Entity(tableName = "vault_folders")
+data class VaultFolderEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val parentId: String = VAULT_ROOT_FOLDER_ID,
+    val colorHex: String = "#3B82F6",
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val VAULT_ROOT_FOLDER_ID = "vault_root"
+    }
+}
+
+@Entity(
+    tableName = "vault_items",
+    indices = [
+        Index(value = ["folderId"]),
+        Index(value = ["categoryName"])
+    ]
+)
+data class VaultItemEntity(
+    @PrimaryKey val uuid: String,
+    val displayName: String,
+    val originalName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val encryptedPath: String,
+    val thumbnailPath: String? = null,
+    val categoryName: String,
+    val folderId: String = VaultFolderEntity.VAULT_ROOT_FOLDER_ID,
+    val originalPath: String? = null,
+    val sourceType: String = "DEVICE_IMPORT",
+    val addedAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis()
+)
+

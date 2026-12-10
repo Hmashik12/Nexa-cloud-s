@@ -103,10 +103,7 @@ data class CloudFile(
     }
 
     fun isNexaCloudMapped(): Boolean =
-        uuid.isNotBlank() &&
-            telegramChatId != 0L &&
-            telegramMessageId != 0L &&
-            (telegramFileId != 0 || telegramRemoteFileId.isNotBlank())
+        uuid.isNotBlank() && telegramChatId != 0L && telegramMessageId != 0L
 }
 
 enum class StorageDestinationType(val label: String) {
@@ -135,6 +132,41 @@ data class StorageDestinationChat(
     val isDefaultSavedMessages: Boolean = false
 )
 
+enum class AppUiStyle(val id: String, val title: String, val description: String) {
+    NEXA_PREMIUM("nexa_premium", "Nexa Premium UI", "Modern dark neo-minimal, compact and glass-inspired. Pill bottom nav and blue accents."),
+    MATERIAL_3("material_3", "Full Material Design 3", "Clean, consistent and familiar Android Material 3 visual language."),
+    LIQUID_GLASS("liquid_glass", "3D Liquid Glass", "Layered, translucent surfaces with soft depth, highlights and glass reflection.");
+
+    companion object {
+        fun fromId(id: String?): AppUiStyle {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: NEXA_PREMIUM
+        }
+    }
+}
+
+enum class AppIconPack(
+    val id: String,
+    val title: String,
+    val subtitle: String
+) {
+    CHISEL_PRO("chisel_pro", "Chisel Pro", "Architectural beveled geometric strokes"),
+    OUTLINED_CRISP("outlined_crisp", "Crisp Outlined", "Minimal thin Material outlines"),
+    FILLED_BOLD("filled_bold", "Bold Filled", "High-contrast solid filled icons"),
+    ROUNDED_SOFT("rounded_soft", "Soft Rounded", "Smooth curved modern glyphs"),
+    SHARP_STUDIO("sharp_studio", "Sharp Studio", "Technical crisp 90-degree edges"),
+    TWO_TONE_GLASS("two_tone_glass", "Two-Tone Glass", "Layered dual-density symbols"),
+    MINIMAL_LINE("minimal_line", "Minimal Line", "Lightweight clean linework"),
+    IOS_MODERN("ios_modern", "Cupertino Clean", "Compact pill-friendly rounded shapes"),
+    DUO_ACCENT("duo_accent", "Duo Accent", "Bold rounded primary + outlined secondary"),
+    CLASSIC_MATERIAL("classic_material", "Classic Android", "Familiar balanced Material symbols");
+
+    companion object {
+        fun fromId(id: String?): AppIconPack {
+            return entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CHISEL_PRO
+        }
+    }
+}
+
 data class CloudFolder(
     val id: String,
     val name: String,
@@ -145,7 +177,8 @@ data class CloudFolder(
     val modifiedAt: Long = System.currentTimeMillis(),
     val revision: Long = 1L,
     val isDeleted: Boolean = false,
-    val syncPending: Boolean = false
+    val syncPending: Boolean = false,
+    val telegramChatId: Long = 0L
 )
 
 data class DeviceInfo(
@@ -241,6 +274,25 @@ data class StorageAnalytics(
     val recycleBinCount: Int = 0,
     val categories: List<CategoryStorageStat> = emptyList()
 )
+
+data class CloudSyncStats(
+    val foldersSynced: Int = 0,
+    val foldersReconstructed: Int = 0,
+    val newFilesDiscovered: Int = 0,
+    val photosSynced: Int = 0,
+    val videosSynced: Int = 0,
+    val documentsSynced: Int = 0,
+    val audioSynced: Int = 0,
+    val otherSynced: Int = 0,
+    val duplicatesSkipped: Int = 0,
+    val orphanedPlacedInRecovery: Int = 0,
+    val inaccessibleFolderNames: List<String> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val syncedAt: Long = System.currentTimeMillis()
+) {
+    val hasWarnings: Boolean
+        get() = inaccessibleFolderNames.isNotEmpty() || errors.isNotEmpty()
+}
 
 data class DuplicateGroup(
     val sha256: String,
@@ -340,11 +392,16 @@ data class UserPreferences(
     val peopleAlbumsEnabled: Boolean = false,
     val storageDestinationChatId: Long = 0L,
     val storageDestinationTitle: String = DEFAULT_STORAGE_DESTINATION_TITLE,
-    val storageDestinationType: String = StorageDestinationType.SAVED_MESSAGES.name,
-    val storageDestinationUsername: String? = null
+    val storageDestinationType: String = StorageDestinationType.OWN_GROUP.name,
+    val storageDestinationUsername: String? = null,
+    val appUiStyle: String = AppUiStyle.NEXA_PREMIUM.id,
+    val appIconPackId: String = AppIconPack.CHISEL_PRO.id,
+    val vaultAutoLockSeconds: Long = 0L,
+    val vaultBiometricEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_CLOUD_QUOTA_BYTES = 15L * 1024L * 1024L * 1024L
-        const val DEFAULT_STORAGE_DESTINATION_TITLE = "Saved Messages"
+        const val DEFAULT_STORAGE_DESTINATION_TITLE = "NexaCloud Storage"
     }
 }
+

@@ -1,9 +1,19 @@
 package com.hmashik.nexacloud.ui.screens.tools
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,8 +106,10 @@ import com.hmashik.nexacloud.ui.components.ConfirmDeleteDialog
 import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.Nexa3DFolderIcon
 import com.hmashik.nexacloud.ui.components.NexaEmptyState
+import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.ViewModeSelectorButton
 import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.screens.files.formatDeviceDisplayName
 import com.hmashik.nexacloud.ui.theme.NexaAudioOrange
 import com.hmashik.nexacloud.ui.theme.NexaError
@@ -199,6 +211,7 @@ private suspend fun resolveReadableItemPath(
 fun StorageAnalyzerScreen(
     onBack: () -> Unit,
     onOpenDeviceFolder: (String) -> Unit = {},
+    onOpenAppStorageManager: () -> Unit = {},
     viewModel: ToolsHubViewModel = hiltViewModel()
 ) {
     val breakdown by viewModel.deviceBreakdown.collectAsStateWithLifecycle()
@@ -287,6 +300,17 @@ fun StorageAnalyzerScreen(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             LegendDot(NexaSystemGray, "System & apps", Modifier.fillMaxWidth())
+                            Spacer(modifier = Modifier.height(14.dp))
+                            OutlinedButton(
+                                onClick = onOpenAppStorageManager,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("analyzer_open_app_storage_mgr")
+                            ) {
+                                Text("Manage App Cache & Storage", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }
@@ -1178,6 +1202,7 @@ fun HiddenFilesScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RecycleBinScreen(
     onBack: () -> Unit,
@@ -1186,123 +1211,276 @@ fun RecycleBinScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val binItems by viewModel.recycleBinItems.collectAsStateWithLifecycle()
     val cloudBinFiles by viewModel.cloudRecycleBinFiles.collectAsStateWithLifecycle()
+    val selectedBinKeys by viewModel.selectedBinKeys.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     var selectedTab by remember { mutableIntStateOf(0) }
     var permanentDeleteTarget by remember { mutableStateOf<DeviceRecycleItem?>(null) }
     var permanentDeleteCloudTarget by remember { mutableStateOf<CloudFile?>(null) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    var confirmEmptyBin by remember { mutableStateOf(false) }
+
+    val tokens = LocalAppStyleTokens.current
 
     LaunchedEffect(Unit) { viewModel.loadRecycleBin() }
+
+    BackHandler(enabled = selectedBinKeys.isNotEmpty()) {
+        viewModel.clearBinSelection()
+    }
+
+    val currentTabKeys = remember(selectedTab, cloudBinFiles, binItems) {
+        if (selectedTab == 0) cloudBinFiles.map { "c:${it.uuid}" }
+        else binItems.map { "d:${it.trashedPath}" }
+    }
+    val allCurrentSelected = currentTabKeys.isNotEmpty() && selectedBinKeys.containsAll(currentTabKeys)
+    val selectedInCurrentTabCount = currentTabKeys.count { it in selectedBinKeys }
+    val hasSelection = selectedBinKeys.isNotEmpty()
 
     val viewMode = prefs.defaultViewMode
     val columns = if (viewMode == ViewMode.GRID) 2 else 1
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
-            ToolDetailHeader(
-                title = "Recycle bin",
-                subtitle = if (selectedTab == 0) {
-                    "${cloudBinFiles.size} trashed cloud item(s)"
-                } else {
-                    "${binItems.size} trashed device item(s)"
-                },
-                onBack = onBack,
-                onRefresh = { viewModel.loadRecycleBin() },
-                viewMode = viewMode,
-                onSelectViewMode = { viewModel.setDefaultViewMode(it) }
-            )
+            Column(modifier = Modifier.fillMaxSize()) {
+                ToolDetailHeader(
+                    title = "Recycle bin",
+                    subtitle = if (hasSelection) {
+                        "${selectedBinKeys.size} selected (${selectedInCurrentTabCount} in tab)"
+                    } else if (selectedTab == 0) {
+                        "${cloudBinFiles.size} trashed cloud item(s)"
+                    } else {
+                        "${binItems.size} trashed device item(s)"
+                    },
+                    onBack = {
+                        if (hasSelection) viewModel.clearBinSelection() else onBack()
+                    },
+                    onRefresh = { viewModel.loadRecycleBin() },
+                    viewMode = viewMode,
+                    onSelectViewMode = { viewModel.setDefaultViewMode(it) }
+                )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                listOf(
-                    0 to "Cloud Bin (${cloudBinFiles.size})",
-                    1 to "Device Bin (${binItems.size})"
-                ).forEach { (idx, label) ->
-                    val selected = selectedTab == idx
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(CircleShape)
-                            .clickable { selectedTab = idx }
-                            .testTag("bin_tab_$idx")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                            )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(
+                        0 to "Cloud Bin (${cloudBinFiles.size})",
+                        1 to "Device Bin (${binItems.size})"
+                    ).forEach { (idx, label) ->
+                        val selected = selectedTab == idx
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            border = if (selected) null else nexaSurfaceBorder(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .clickable { selectedTab = idx }
+                                .testTag("bin_tab_$idx")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (selectedTab == 0) {
-                if (cloudBinFiles.isEmpty()) {
-                    NexaEmptyState(
-                        icon = Icons.Outlined.Delete,
-                        title = "Cloud Recycle Bin is Empty",
-                        subtitle = "Deleted Telegram Cloud files stay here until you restore or permanently erase them."
-                    )
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        contentPadding = PaddingValues(18.dp),
+                if (currentTabKeys.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (viewMode == ViewMode.COMPACT) 8.dp else 10.dp),
-                        modifier = Modifier.fillMaxSize()
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(cloudBinFiles, key = { "cbin_${it.uuid}" }) { file ->
-                            val displayName = formatDeviceDisplayName(file.displayName, prefs.showFileExtensions)
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxWidth()
+                        Surface(
+                            shape = CircleShape,
+                            color = if (allCurrentSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                            border = nexaSurfaceBorder(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .clickable { viewModel.selectAllBinItems(currentTabKeys) }
+                                .testTag("bin_select_all_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                if (viewMode == ViewMode.GRID) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(1.1f)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                                            contentAlignment = Alignment.Center
+                                Icon(
+                                    imageVector = if (allCurrentSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                    contentDescription = if (allCurrentSelected) "Deselect All" else "Select All",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (allCurrentSelected) "Deselect All" else "Select All (${currentTabKeys.size})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = NexaError.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, NexaError.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = !isBusy) { confirmEmptyBin = true }
+                                .testTag("bin_empty_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteForever,
+                                    contentDescription = "Empty Bin",
+                                    tint = NexaError,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Empty Bin",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = NexaError
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val listBottomPad = if (hasSelection) 104.dp else 20.dp
+
+                if (selectedTab == 0) {
+                    if (cloudBinFiles.isEmpty()) {
+                        NexaEmptyState(
+                            icon = Icons.Outlined.Delete,
+                            title = "Cloud Recycle Bin is Empty",
+                            subtitle = "Deleted Telegram Cloud files stay here until you restore or permanently erase them."
+                        )
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = listBottomPad),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (viewMode == ViewMode.COMPACT) 8.dp else 10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(cloudBinFiles, key = { "cbin_${it.uuid}" }) { file ->
+                                val key = "c:${file.uuid}"
+                                val isSelected = key in selectedBinKeys
+                                val displayName = formatDeviceDisplayName(file.displayName, prefs.showFileExtensions)
+                                val cardShape = RoundedCornerShape(tokens.cardCornerRadius)
+                                NexaGlassCard(
+                                    shape = cardShape,
+                                    containerColor = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape)
+                                            else Modifier
+                                        )
+                                        .combinedClickable(
+                                            onClick = { viewModel.toggleBinSelection(key) },
+                                            onLongClick = { viewModel.toggleBinSelection(key) }
+                                        )
+                                        .testTag("cbin_card_${file.uuid}")
+                                ) {
+                                    if (viewMode == ViewMode.GRID) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
-                                            FileTypeBadge(mimeType = file.mimeType, fileName = file.displayName, size = 48.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1.1f)
+                                                    .clip(RoundedCornerShape(tokens.tileCornerRadius))
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                FileTypeBadge(mimeType = file.mimeType, fileName = file.displayName, size = 48.dp)
+                                                Icon(
+                                                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(8.dp)
+                                                        .size(22.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = displayName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Text(
+                                                text = FileUtils.formatBytes(file.sizeBytes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceEvenly
+                                            ) {
+                                                IconButton(onClick = { viewModel.restoreCloudFileFromRecycleBin(file) }) {
+                                                    Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess)
+                                                }
+                                                IconButton(onClick = { permanentDeleteCloudTarget = file }) {
+                                                    Icon(Icons.Outlined.DeleteForever, contentDescription = "Delete permanently", tint = NexaError)
+                                                }
+                                            }
                                         }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = displayName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Text(
-                                            text = FileUtils.formatBytes(file.sizeBytes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    } else {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            Icon(
+                                                imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                contentDescription = if (isSelected) "Selected" else "Select item",
+                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            FileTypeBadge(mimeType = file.mimeType, fileName = file.displayName, size = 44.dp)
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    "${FileUtils.formatBytes(file.sizeBytes)} • ${FileUtils.formatShortDate(file.deletedAt ?: file.modifiedAt)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                             IconButton(onClick = { viewModel.restoreCloudFileFromRecycleBin(file) }) {
                                                 Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess)
                                             }
@@ -1311,104 +1489,192 @@ fun RecycleBinScreen(
                                             }
                                         }
                                     }
-                                } else {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        FileTypeBadge(mimeType = file.mimeType, fileName = file.displayName, size = 44.dp)
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(
-                                                "${FileUtils.formatBytes(file.sizeBytes)} • ${FileUtils.formatShortDate(file.deletedAt ?: file.modifiedAt)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        IconButton(onClick = { viewModel.restoreCloudFileFromRecycleBin(file) }) {
-                                            Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess)
-                                        }
-                                        IconButton(onClick = { permanentDeleteCloudTarget = file }) {
-                                            Icon(Icons.Outlined.DeleteForever, contentDescription = "Delete permanently", tint = NexaError)
-                                        }
-                                    }
                                 }
                             }
                         }
                     }
-                }
-            } else if (binItems.isEmpty()) {
-                NexaEmptyState(
-                    icon = Icons.Outlined.Delete,
-                    title = "Recycle Bin is Empty",
-                    subtitle = "Deleted device files stay here so you can restore or permanently remove them."
-                )
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    contentPadding = PaddingValues(18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (viewMode == ViewMode.COMPACT) 8.dp else 10.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(binItems, key = { it.trashedPath }) { item ->
-                        val isImage = remember(item.name) {
-                            CloudFile.categorizeMimeAndName("", item.name) == FileCategory.IMAGES
-                        }
-                        val trashedFile = remember(item.trashedPath) {
-                            File(item.trashedPath).takeIf { it.exists() }
-                        }
-                        val displayName = formatDeviceDisplayName(item.name, prefs.showFileExtensions)
+                } else if (binItems.isEmpty()) {
+                    NexaEmptyState(
+                        icon = Icons.Outlined.Delete,
+                        title = "Recycle Bin is Empty",
+                        subtitle = "Deleted device files stay here so you can restore or permanently remove them."
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = listBottomPad),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (viewMode == ViewMode.COMPACT) 8.dp else 10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(binItems, key = { it.trashedPath }) { item ->
+                            val key = "d:${item.trashedPath}"
+                            val isSelected = key in selectedBinKeys
+                            val isImage = remember(item.name) {
+                                CloudFile.categorizeMimeAndName("", item.name) == FileCategory.IMAGES
+                            }
+                            val trashedFile = remember(item.trashedPath) {
+                                File(item.trashedPath).takeIf { it.exists() }
+                            }
+                            val displayName = formatDeviceDisplayName(item.name, prefs.showFileExtensions)
+                            val cardShape = RoundedCornerShape(if (viewMode == ViewMode.COMPACT) 14.dp else tokens.cardCornerRadius)
+                            val selectionHighlightColor = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                null
+                            }
 
-                        when (viewMode) {
-                            ViewMode.GRID -> {
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(1.1f)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                                            contentAlignment = Alignment.Center
+                            NexaGlassCard(
+                                shape = cardShape,
+                                containerColor = selectionHighlightColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape)
+                                        else Modifier
+                                    )
+                                    .combinedClickable(
+                                        onClick = { viewModel.toggleBinSelection(key) },
+                                        onLongClick = { viewModel.toggleBinSelection(key) }
+                                    )
+                                    .testTag("dbin_card_${item.name}")
+                            ) {
+                                when (viewMode) {
+                                    ViewMode.GRID -> {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(1.1f)
+                                                    .clip(RoundedCornerShape(tokens.tileCornerRadius))
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isImage && trashedFile != null) {
+                                                    Image(
+                                                        painter = rememberAsyncImagePainter(model = trashedFile),
+                                                        contentDescription = item.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    FileTypeBadge(mimeType = "application/octet-stream", fileName = item.name, size = 48.dp)
+                                                }
+                                                Icon(
+                                                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                    contentDescription = if (isSelected) "Selected" else "Select item",
+                                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(8.dp)
+                                                        .size(22.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = displayName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Text(
+                                                text = FileUtils.formatBytes(item.sizeBytes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceEvenly
+                                            ) {
+                                                IconButton(onClick = { viewModel.restoreFromRecycleBin(item) }) {
+                                                    Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess)
+                                                }
+                                                IconButton(onClick = { permanentDeleteTarget = item }) {
+                                                    Icon(Icons.Outlined.DeleteForever, contentDescription = "Delete permanently", tint = NexaError)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ViewMode.COMPACT -> {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                contentDescription = if (isSelected) "Selected" else "Select item",
+                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
                                             if (isImage && trashedFile != null) {
                                                 Image(
                                                     painter = rememberAsyncImagePainter(model = trashedFile),
                                                     contentDescription = item.name,
                                                     contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
+                                                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
                                                 )
                                             } else {
-                                                FileTypeBadge(mimeType = "application/octet-stream", fileName = item.name, size = 48.dp)
+                                                FileTypeBadge(mimeType = "application/octet-stream", fileName = item.name, size = 30.dp)
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(onClick = { viewModel.restoreFromRecycleBin(item) }, modifier = Modifier.size(34.dp)) {
+                                                Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess, modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(onClick = { permanentDeleteTarget = item }, modifier = Modifier.size(34.dp)) {
+                                                Icon(Icons.Outlined.DeleteForever, contentDescription = "Delete permanently", tint = NexaError, modifier = Modifier.size(18.dp))
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = displayName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Text(
-                                            text = FileUtils.formatBytes(item.sizeBytes),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    }
+                                    else -> {
+                                        val thumbSize = if (viewMode == ViewMode.DETAILS) 56.dp else 44.dp
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceEvenly
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            Icon(
+                                                imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                contentDescription = if (isSelected) "Selected" else "Select item",
+                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            if (isImage && trashedFile != null) {
+                                                Image(
+                                                    painter = rememberAsyncImagePainter(model = trashedFile),
+                                                    contentDescription = item.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.size(thumbSize).clip(RoundedCornerShape(12.dp))
+                                                )
+                                            } else {
+                                                FileTypeBadge(mimeType = "application/octet-stream", fileName = item.name, size = thumbSize)
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${FileUtils.formatBytes(item.sizeBytes)} • ${FileUtils.formatShortDate(item.trashedAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                if (viewMode == ViewMode.DETAILS && item.originalPath.isNotBlank()) {
+                                                    Text(
+                                                        text = "From: ${item.originalPath}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
                                             IconButton(onClick = { viewModel.restoreFromRecycleBin(item) }) {
                                                 Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess)
                                             }
@@ -1419,87 +1685,72 @@ fun RecycleBinScreen(
                                     }
                                 }
                             }
-                            ViewMode.COMPACT -> {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (isImage && trashedFile != null) {
-                                            Image(
-                                                painter = rememberAsyncImagePainter(model = trashedFile),
-                                                contentDescription = item.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
-                                            )
-                                        } else {
-                                            FileTypeBadge(mimeType = "application/octet-stream", fileName = item.name, size = 30.dp)
-                                        }
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(onClick = { viewModel.restoreFromRecycleBin(item) }, modifier = Modifier.size(34.dp)) {
-                                            Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess, modifier = Modifier.size(18.dp))
-                                        }
-                                        IconButton(onClick = { permanentDeleteTarget = item }, modifier = Modifier.size(34.dp)) {
-                                            Icon(Icons.Outlined.DeleteForever, contentDescription = "Delete permanently", tint = NexaError, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
-                            else -> {
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    val thumbSize = if (viewMode == ViewMode.DETAILS) 56.dp else 44.dp
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (isImage && trashedFile != null) {
-                                            Image(
-                                                painter = rememberAsyncImagePainter(model = trashedFile),
-                                                contentDescription = item.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.size(thumbSize).clip(RoundedCornerShape(12.dp))
-                                            )
-                                        } else {
-                                            FileTypeBadge(mimeType = "application/octet-stream", fileName = item.name, size = thumbSize)
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text("${FileUtils.formatBytes(item.sizeBytes)} • ${FileUtils.formatShortDate(item.trashedAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            if (viewMode == ViewMode.DETAILS && item.originalPath.isNotBlank()) {
-                                                Text(
-                                                    text = "From: ${item.originalPath}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                        IconButton(onClick = { viewModel.restoreFromRecycleBin(item) }) {
-                                            Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore", tint = NexaSuccess)
-                                        }
-                                        IconButton(onClick = { permanentDeleteTarget = item }) {
-                                            Icon(Icons.Outlined.DeleteForever, contentDescription = "Delete permanently", tint = NexaError)
-                                        }
-                                    }
-                                }
-                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = hasSelection,
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 12.dp,
+                    border = nexaSurfaceBorder(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${selectedBinKeys.size} selected",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = { viewModel.clearBinSelection() },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bin_batch_clear_btn")
+                        ) {
+                            Text("Clear")
+                        }
+                        Button(
+                            onClick = { viewModel.restoreSelectedBinItems() },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = NexaSuccess, contentColor = Color.White),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bin_batch_restore_btn")
+                        ) {
+                            Icon(Icons.Outlined.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Restore")
+                        }
+                        Button(
+                            onClick = { confirmBatchDelete = true },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = NexaError, contentColor = Color.White),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bin_batch_delete_btn")
+                        ) {
+                            Icon(Icons.Outlined.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Delete")
                         }
                     }
                 }
@@ -1524,6 +1775,34 @@ fun RecycleBinScreen(
             confirmLabel = "Delete Forever",
             onDismiss = { permanentDeleteCloudTarget = null },
             onConfirm = { viewModel.deleteCloudFilePermanently(file) }
+        )
+    }
+
+    if (confirmBatchDelete) {
+        ConfirmDeleteDialog(
+            title = "Delete ${selectedBinKeys.size} item(s) forever?",
+            message = "Selected Cloud items will be deleted permanently from Telegram Cloud, and device items will be erased. This cannot be undone.",
+            confirmLabel = "Delete Forever",
+            onDismiss = { confirmBatchDelete = false },
+            onConfirm = {
+                confirmBatchDelete = false
+                viewModel.deleteSelectedBinItemsPermanently()
+            }
+        )
+    }
+
+    if (confirmEmptyBin) {
+        val count = currentTabKeys.size
+        val scopeLabel = if (selectedTab == 0) "Cloud Recycle Bin" else "Device Recycle Bin"
+        ConfirmDeleteDialog(
+            title = "Empty $scopeLabel?",
+            message = "Permanently erase all $count item(s) in $scopeLabel? This cannot be undone.",
+            confirmLabel = "Empty Bin",
+            onDismiss = { confirmEmptyBin = false },
+            onConfirm = {
+                confirmEmptyBin = false
+                viewModel.emptyCurrentBin(isCloudTab = selectedTab == 0)
+            }
         )
     }
 }

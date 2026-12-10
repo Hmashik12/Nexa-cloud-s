@@ -2,6 +2,13 @@ package com.hmashik.nexacloud.ui.screens.home
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +40,7 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DriveFolderUpload
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Lock
@@ -60,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,6 +84,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
+import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.ui.components.ConfirmDeleteDialog
@@ -85,14 +95,17 @@ import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.HomeScreenSkeleton
 import com.hmashik.nexacloud.ui.components.Nexa3DFolderIcon
 import com.hmashik.nexacloud.ui.components.NexaChiselIcons
+import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.StorageCleanupSuggestionCard
 import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
 import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
+import com.hmashik.nexacloud.ui.screens.people.FaceScanProgressDialog
+import com.hmashik.nexacloud.ui.screens.people.PersonCoverAvatar
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaAudioOrange
 import com.hmashik.nexacloud.ui.theme.NexaError
 import com.hmashik.nexacloud.ui.theme.NexaImageGreen
-import com.hmashik.nexacloud.ui.theme.NexaObsidian
 import com.hmashik.nexacloud.ui.theme.NexaObsidianContainer
 import com.hmashik.nexacloud.ui.theme.NexaPurpleAccent
 import com.hmashik.nexacloud.ui.theme.NexaSuccess
@@ -115,6 +128,8 @@ fun HomeScreen(
     onOpenInAppFileViewer: (filePath: String, title: String, mimeType: String, cloudFileUuid: String) -> Unit = { _, _, _, _ -> },
     onOpenMediaUploadBrowser: (targetFolderId: String) -> Unit = {},
     onOpenTransfers: () -> Unit = {},
+    onOpenPeopleAlbums: () -> Unit = {},
+    onOpenPeopleAlbumDetail: (String) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -146,6 +161,7 @@ fun HomeScreen(
     var confirmCleanupAction by remember { mutableStateOf<String?>(null) }
 
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     val greeting = remember(strings) {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
             in 5..11 -> strings.goodMorning
@@ -291,16 +307,78 @@ fun HomeScreen(
             }
         }
 
-        // Obsidian Telegram Cloud Hero Card with 3D Glass Bevel
+        // Style-Aware Telegram Cloud Hero Card
         item {
+            val isMaterial3 = tokens.style == AppUiStyle.MATERIAL_3
+            val heroShape = RoundedCornerShape((tokens.cardCornerRadius + 4.dp).coerceAtLeast(20.dp))
+            val heroTextColor = if (isMaterial3) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+            val heroSubtextColor = heroTextColor.copy(alpha = 0.76f)
+            val heroTileBg = if (isMaterial3) {
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+            } else if (tokens.style == AppUiStyle.LIQUID_GLASS) {
+                Color.White.copy(alpha = 0.14f)
+            } else {
+                Color(0xFF202A3E)
+            }
+            val heroTileTextColor = if (isMaterial3) MaterialTheme.colorScheme.onSurface else Color.White
+            val heroBgBrush = when (tokens.style) {
+                AppUiStyle.MATERIAL_3 -> Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        MaterialTheme.colorScheme.secondaryContainer
+                    )
+                )
+                AppUiStyle.LIQUID_GLASS -> Brush.linearGradient(
+                    listOf(
+                        Color(0xFF15243D).copy(alpha = 0.90f),
+                        Color(0xFF0E182B).copy(alpha = 0.94f)
+                    )
+                )
+                AppUiStyle.NEXA_PREMIUM -> Brush.linearGradient(
+                    listOf(
+                        Color(0xFF141B2D),
+                        Color(0xFF1A2540)
+                    )
+                )
+            }
+            val heroBorder = if (isMaterial3) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            } else if (tokens.style == AppUiStyle.LIQUID_GLASS) {
+                BorderStroke(
+                    1.25.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.36f),
+                            NexaTelegramBlue.copy(alpha = 0.38f)
+                        )
+                    )
+                )
+            } else {
+                BorderStroke(
+                    1.dp,
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.20f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        )
+                    )
+                )
+            }
+
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = Color(0xFF13161F),
-                shadowElevation = 12.dp,
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                modifier = Modifier.fillMaxWidth()
+                shape = heroShape,
+                color = Color.Transparent,
+                shadowElevation = if (isMaterial3) 2.dp else 12.dp,
+                border = heroBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(heroShape)
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(
+                    modifier = Modifier
+                        .background(heroBgBrush)
+                        .padding(20.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
@@ -323,7 +401,7 @@ fun HomeScreen(
                             text = strings.telegramCloud,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = heroTextColor
                         )
                     }
 
@@ -333,20 +411,20 @@ fun HomeScreen(
                             text = "${state.totalCloudFiles}",
                             fontSize = 44.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = heroTextColor
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (state.totalCloudFiles == 1) "file" else "files",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = heroSubtextColor,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
                     Text(
                         text = "in ${state.totalCloudFolders} ${if (state.totalCloudFolders == 1) "folder" else "folders"} • safe in your account",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.72f)
+                        color = heroSubtextColor
                     )
 
                     Spacer(modifier = Modifier.height(18.dp))
@@ -358,6 +436,9 @@ fun HomeScreen(
                             HeroActionTile(
                                 icon = Icons.Outlined.Upload,
                                 label = "Upload",
+                                tileColor = heroTileBg,
+                                contentColor = heroTileTextColor,
+                                cornerRadius = tokens.tileCornerRadius,
                                 onClick = { showUploadMenu = true },
                                 modifier = Modifier.fillMaxWidth().testTag("home_hero_upload")
                             )
@@ -394,12 +475,19 @@ fun HomeScreen(
                         HeroActionTile(
                             icon = Icons.Outlined.CreateNewFolder,
                             label = "Folder",
+                            tileColor = heroTileBg,
+                            contentColor = heroTileTextColor,
+                            cornerRadius = tokens.tileCornerRadius,
                             onClick = { showCreateFolderDialog = true },
                             modifier = Modifier.weight(1f).testTag("home_hero_folder")
                         )
                         HeroActionTile(
                             icon = Icons.Outlined.Sync,
                             label = if (state.isSyncing) "Syncing" else "Sync",
+                            tileColor = if (state.isSyncing) NexaTelegramBlue.copy(alpha = 0.28f) else heroTileBg,
+                            contentColor = heroTileTextColor,
+                            cornerRadius = tokens.tileCornerRadius,
+                            isSpinning = state.isSyncing,
                             onClick = { viewModel.syncCloudNow() },
                             modifier = Modifier.weight(1f).testTag("home_hero_sync")
                         )
@@ -454,14 +542,10 @@ fun HomeScreen(
                     items(state.rootFolders, key = { it.id }) { folder ->
                         val count = state.folderFileCounts[folder.id] ?: 0
                         val tint = parseFolderColor(folder.colorHex)
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = nexaSurfaceBorder(),
-                            modifier = Modifier
-                                .size(width = 175.dp, height = 162.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .clickable { onOpenCloudFolder(folder.id) }
+                        NexaGlassCard(
+                            shape = RoundedCornerShape(tokens.cardCornerRadius),
+                            onClick = { onOpenCloudFolder(folder.id) },
+                            modifier = Modifier.size(width = 175.dp, height = 162.dp)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -491,12 +575,12 @@ fun HomeScreen(
                     item {
                         Box(
                             modifier = Modifier
-                                .size(width = 164.dp, height = 148.dp)
-                                .clip(RoundedCornerShape(22.dp))
+                                .size(width = 164.dp, height = 162.dp)
+                                .clip(RoundedCornerShape(tokens.cardCornerRadius))
                                 .border(
                                     width = 1.5.dp,
                                     color = MaterialTheme.colorScheme.outline,
-                                    shape = RoundedCornerShape(22.dp)
+                                    shape = RoundedCornerShape(tokens.cardCornerRadius)
                                 )
                                 .clickable { showCreateFolderDialog = true }
                                 .padding(16.dp)
@@ -507,7 +591,7 @@ fun HomeScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.surfaceVariant),
                                     contentAlignment = Alignment.Center
@@ -534,10 +618,8 @@ fun HomeScreen(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = nexaSurfaceBorder(),
+                NexaGlassCard(
+                    shape = RoundedCornerShape(tokens.cardCornerRadius),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
@@ -568,6 +650,127 @@ fun HomeScreen(
                             subtitle = "Cloud and device",
                             onClick = { onOpenDeviceLibrary("STARRED") }
                         )
+                    }
+                }
+            }
+        }
+
+        // People & Faces On-Device Strip
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "People & Faces",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${state.peopleAlbums.size}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { viewModel.rescanPeopleAlbums() },
+                            modifier = Modifier.testTag("home_people_scan_btn")
+                        ) {
+                            Text(if (state.peopleAlbums.isEmpty()) "Scan" else "Rescan")
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = onOpenPeopleAlbums,
+                            modifier = Modifier.testTag("home_people_manage_btn")
+                        ) {
+                            Text("Manage")
+                        }
+                    }
+                }
+
+                if (state.peopleAlbums.isEmpty()) {
+                    NexaGlassCard(
+                        shape = RoundedCornerShape(tokens.cardCornerRadius),
+                        onClick = { viewModel.rescanPeopleAlbums() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_people_empty_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Face,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "On-Device People Albums",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Tap to group photos locally by face. Never uploaded.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(state.peopleAlbums, key = { it.id }) { album ->
+                            NexaGlassCard(
+                                shape = RoundedCornerShape(tokens.cardCornerRadius),
+                                onClick = { onOpenPeopleAlbumDetail(album.id) },
+                                modifier = Modifier
+                                    .width(114.dp)
+                                    .testTag("home_person_card_${album.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    PersonCoverAvatar(
+                                        coverUri = album.coverImageUri,
+                                        contentDescription = album.displayName,
+                                        size = 64.dp
+                                    )
+                                    Text(
+                                        text = album.displayName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${album.photoCount} photo${if (album.photoCount == 1) "" else "s"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -608,14 +811,10 @@ fun HomeScreen(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = nexaSurfaceBorder(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable { onOpenStorageAnalyzer() }
+                NexaGlassCard(
+                    shape = RoundedCornerShape(tokens.cardCornerRadius),
+                    onClick = { onOpenStorageAnalyzer() },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -664,10 +863,8 @@ fun HomeScreen(
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = nexaSurfaceBorder(),
+                    NexaGlassCard(
+                        shape = RoundedCornerShape(tokens.cardCornerRadius),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(vertical = 6.dp)) {
@@ -802,21 +999,39 @@ fun HomeScreen(
             }
         )
     }
+
+    state.faceScanProgress?.let { (scanned, total) ->
+        FaceScanProgressDialog(scanned = scanned, total = total)
+    }
 }
 
 @Composable
 private fun HeroActionTile(
     icon: ImageVector,
     label: String,
+    tileColor: Color = NexaObsidianContainer,
+    contentColor: Color = Color.White,
+    cornerRadius: androidx.compose.ui.unit.Dp = 18.dp,
+    isSpinning: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val spinTransition = rememberInfiniteTransition(label = "hero_sync_spin")
+    val spinAngle by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "hero_sync_angle"
+    )
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = NexaObsidianContainer,
+        shape = RoundedCornerShape(cornerRadius),
+        color = tileColor,
         modifier = modifier
             .height(74.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .clickable { onClick() }
     ) {
         Column(
@@ -824,9 +1039,18 @@ private fun HeroActionTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        rotationZ = if (isSpinning) spinAngle else 0f
+                    }
+            )
             Spacer(modifier = Modifier.height(6.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Text(label, style = MaterialTheme.typography.labelLarge, color = contentColor)
         }
     }
 }

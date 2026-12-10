@@ -114,7 +114,8 @@ class FirebaseRtdbService @Inject constructor(
             "createdAt" to folder.createdAt,
             "modifiedAt" to folder.modifiedAt,
             "revision" to folder.revision,
-            "isDeleted" to folder.isDeleted
+            "isDeleted" to folder.isDeleted,
+            "telegramChatId" to folder.telegramChatId
         )
         requireUserRoot(uid).child("folders").child(folder.id).setValue(payload).await()
     }
@@ -343,7 +344,8 @@ class FirebaseRtdbService @Inject constructor(
             modifiedAt = child("modifiedAt").getValue(Long::class.java) ?: 0L,
             revision = child("revision").getValue(Long::class.java) ?: 1L,
             isDeleted = child("isDeleted").getValue(Boolean::class.java) ?: false,
-            syncPending = false
+            syncPending = false,
+            telegramChatId = child("telegramChatId").getValue(Long::class.java) ?: 0L
         )
     }
 

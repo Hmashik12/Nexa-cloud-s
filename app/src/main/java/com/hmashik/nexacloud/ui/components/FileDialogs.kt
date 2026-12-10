@@ -68,6 +68,7 @@ import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.FileVersionInfo
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.theme.FolderColorPalette
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaError
 import com.hmashik.nexacloud.ui.theme.parseFolderColor
 import com.hmashik.nexacloud.utils.FileUtils
@@ -86,11 +87,13 @@ fun CreateFolderDialog(
     var selectedHex by remember { mutableStateOf(initialColorHex) }
     var selectedIcon by remember { mutableStateOf(initialIconName) }
     val selectedColor = parseFolderColor(selectedHex)
+    val tokens = LocalAppStyleTokens.current
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(tokens.dialogCornerRadius),
             color = MaterialTheme.colorScheme.surface,
+            border = nexaSurfaceBorder(),
             tonalElevation = 6.dp
         ) {
             Column(
@@ -166,11 +169,13 @@ fun EditFolderAppearanceDialog(
     var selectedHex by remember(folder.id) { mutableStateOf(folder.colorHex) }
     var selectedIcon by remember(folder.id) { mutableStateOf(folder.iconName) }
     val selectedColor = parseFolderColor(selectedHex)
+    val tokens = LocalAppStyleTokens.current
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(tokens.dialogCornerRadius),
             color = MaterialTheme.colorScheme.surface,
+            border = nexaSurfaceBorder(),
             tonalElevation = 6.dp
         ) {
             Column(
@@ -231,9 +236,10 @@ fun ConfirmDeleteDialog(
     onConfirm: () -> Unit
 ) {
     RegisterModalBlur()
+    val tokens = LocalAppStyleTokens.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(tokens.dialogCornerRadius),
         icon = {
             Icon(
                 imageVector = Icons.Outlined.DeleteForever,
@@ -275,9 +281,10 @@ fun ConfirmDeleteFolderDialog(
 ) {
     RegisterModalBlur()
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(tokens.dialogCornerRadius),
         icon = {
             Icon(
                 imageVector = Icons.Outlined.DeleteForever,
@@ -349,38 +356,49 @@ fun DeleteProgressDialog(
 ) {
     RegisterModalBlur()
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     val fraction = if (progress.totalItems > 0) {
         (progress.processedItems.toFloat() / progress.totalItems.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
     Dialog(onDismissRequest = {}) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(tokens.dialogCornerRadius),
             color = MaterialTheme.colorScheme.surface,
+            border = nexaSurfaceBorder(),
             tonalElevation = 8.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                UploadProgressRing(
+                    progressFraction = fraction,
+                    size = 64.dp,
+                    strokeWidth = 5.dp,
+                    progressColor = NexaError
+                )
                 Text(
                     text = strings.deletingProgressTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${progress.folderName} • ${progress.processedItems} / ${progress.totalItems}",
+                    text = "${progress.folderName} • ${progress.processedItems} of ${progress.totalItems}",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
                 )
                 LinearProgressIndicator(
                     progress = { fraction },
+                    color = NexaError,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(7.dp)
                         .clip(CircleShape)
                 )
                 Text(

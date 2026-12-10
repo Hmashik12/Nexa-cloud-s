@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,6 +37,21 @@ data class ZipEntryPreview(
     val sizeBytes: Long,
     val isDirectory: Boolean
 )
+
+data class ViewerMediaItem(
+    val filePath: String,
+    val title: String,
+    val mimeType: String,
+    val cloudFileUuid: String = ""
+)
+
+data class SiblingNavState(
+    val currentIndex: Int = 0,
+    val totalCount: Int = 0
+) {
+    val hasPrevious: Boolean get() = totalCount > 1 && currentIndex > 0
+    val hasNext: Boolean get() = totalCount > 1 && currentIndex in 0 until (totalCount - 1)
+}
 
 @HiltViewModel
 class InAppFileViewerViewModel @Inject constructor(
@@ -73,9 +89,6 @@ class InAppFileViewerViewModel @Inject constructor(
     private val _cloudFile = MutableStateFlow<CloudFile?>(null)
     val cloudFile: StateFlow<CloudFile?> = _cloudFile.asStateFlow()
 
-    private val _isDeviceFavorite = MutableStateFlow(false)
-    val isDeviceFavorite: StateFlow<Boolean> = _isDeviceFavorite.asStateFlow()
-
     private val _textContent = MutableStateFlow<String?>(null)
     val textContent: StateFlow<String?> = _textContent.asStateFlow()
 
@@ -88,21 +101,134 @@ class InAppFileViewerViewModel @Inject constructor(
     private val _resolvedApkFile = MutableStateFlow<File?>(null)
     val resolvedApkFile: StateFlow<File?> = _resolvedApkFile.asStateFlow()
 
-    fun loadFile(filePath: String, cloudFileUuid: String, titleHint: String = "") {
-        viewModelScope.launch {
-            if (cloudFileUuid.isNotBlank()) {
-                _cloudFile.value = fileDao.getFileByUuid(cloudFileUuid)?.toDomain()
-            } else {
-                launch {
-                    deviceStorageRepository.favoritePathsFlow.collect { favs ->
-                        _isDeviceFavorite.value = filePath in favs
-                    }
-                }
-            }
+    private val _activeItem = MutableStateFlow<ViewerMediaItem?>(null)
+    val activeItem: StateFlow<ViewerMediaItem?> = _activeItem.asStateFlow()
 
-            val isContentUri = filePath.startsWith("content://")
-            val file = if (isContentUri) null else File(filePath)
-            if (!isContentUri && (file == null || !file.exists())) return@launch
+    val isDeviceFavorite: StateFlow<Boolean> = combine(
+        deviceStorageRepository.favoritePathsFlow,
+        _activeItem
+    ) { favs, item ->
+        item != null && item.cloudFileUuid.isBlank() && item.filePath in favs
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    private val _siblingState = MutableStateFlow(SiblingNavState())
+    val siblingState: StateFlow<SiblingNavState> = _siblingState.asStateFlow()
+
+    private var siblingItems: List<ViewerMediaItem> = emptyList()
+
+    fun loadFile(filePath: String, cloudFileUuid: String, titleHint: String = "", mimeTypeHint: String = "") {
+        viewModelScope.launch {
+            val initialTitle = titleHint.ifBlank {
+                if (filePath.startsWith("content://")) FileUtils.queryDisplayName(context, Uri.parse(filePath))
+                else File(filePath).name
+            }
+            val resolvedMime = mimeTypeHint.ifBlank {
+                val uri = if (filePath.startsWith("content://")) Uri.parse(filePath) else Uri.fromFile(File(filePath))
+                FileUtils.resolveMimeType(context, uri, initialTitle)
+            }
+            _activeItem.value = ViewerMediaItem(
+                filePath = filePath,
+                title = initialTitle,
+                mimeType = resolvedMime,
+                cloudFileUuid = cloudFileUuid
+            )
+            loadItemDetails(filePath, cloudFileUuid, initialTitle)
+            discoverSiblings(filePath, cloudFileUuid, initialTitle, resolvedMime)
+        }
+    }
+
+    fun navigateSibling(delta: Int) {
+        if (siblingItems.size <= 1) return
+        val curIdx = _siblingState.value.currentIndex
+        val nextIdx = (curIdx + delta).coerceIn(0, siblingItems.lastIndex)
+        if (nextIdx == curIdx) return
+        val target = siblingItems[nextIdx]
+        _siblingState.value = SiblingNavState(currentIndex = nextIdx, totalCount = siblingItems.size)
+        _activeItem.value = target
+        _textContent.value = null
+        _zipEntries.value = emptyList()
+        _apkMetadata.value = null
+        _resolvedApkFile.value = null
+        viewModelScope.launch {
+            loadItemDetails(target.filePath, target.cloudFileUuid, target.title)
+        }
+    }
+
+    private suspend fun discoverSiblings(
+        filePath: String,
+        cloudFileUuid: String,
+        title: String,
+        mimeType: String
+    ) {
+        val currentCategory = CloudFile.categorizeMimeAndName(mimeType, title)
+        if (currentCategory !in setOf(FileCategory.IMAGES, FileCategory.VIDEOS, FileCategory.AUDIO, FileCategory.DOCUMENTS)) {
+            siblingItems = emptyList()
+            _siblingState.value = SiblingNavState()
+            return
+        }
+        val discovered = withContext(Dispatchers.IO) {
+            if (cloudFileUuid.isNotBlank()) {
+                val current = fileDao.getFileByUuid(cloudFileUuid)?.toDomain() ?: return@withContext emptyList()
+                fileDao.getAllNonDeletedFilesOnce()
+                    .map { it.toDomain() }
+                    .filter { cf ->
+                        !cf.isHidden &&
+                            cf.folderId == current.folderId &&
+                            !cf.localCachedPath.isNullOrBlank() &&
+                            File(cf.localCachedPath!!).exists() &&
+                            cf.category == current.category
+                    }
+                    .sortedBy { it.displayName.lowercase() }
+                    .map { cf ->
+                        ViewerMediaItem(
+                            filePath = cf.localCachedPath!!,
+                            title = cf.displayName,
+                            mimeType = cf.mimeType,
+                            cloudFileUuid = cf.uuid
+                        )
+                    }
+            } else if (!filePath.startsWith("content://")) {
+                val file = File(filePath)
+                val parent = file.parentFile ?: return@withContext emptyList()
+                parent.listFiles()
+                    ?.filter { child ->
+                        child.isFile &&
+                            !child.isHidden &&
+                            CloudFile.categorizeMimeAndName("", child.name) == currentCategory
+                    }
+                    ?.sortedBy { it.name.lowercase() }
+                    ?.map { child ->
+                        ViewerMediaItem(
+                            filePath = child.absolutePath,
+                            title = child.name,
+                            mimeType = FileUtils.resolveMimeType(context, Uri.fromFile(child), child.name),
+                            cloudFileUuid = ""
+                        )
+                    }
+                    .orEmpty()
+            } else {
+                emptyList()
+            }
+        }
+        siblingItems = discovered
+        val idx = discovered.indexOfFirst { it.filePath == filePath || (cloudFileUuid.isNotBlank() && it.cloudFileUuid == cloudFileUuid) }
+        _siblingState.value = if (idx >= 0 && discovered.size > 1) {
+            SiblingNavState(currentIndex = idx, totalCount = discovered.size)
+        } else {
+            SiblingNavState()
+        }
+    }
+
+    private suspend fun loadItemDetails(filePath: String, cloudFileUuid: String, titleHint: String) {
+        if (cloudFileUuid.isNotBlank()) {
+            _cloudFile.value = fileDao.getFileByUuid(cloudFileUuid)?.toDomain()
+        } else {
+            _cloudFile.value = null
+        }
+
+        val isContentUri = filePath.startsWith("content://")
+        val file = if (isContentUri) null else File(filePath)
+        if (!isContentUri && (file == null || !file.exists())) return
 
             val ext = if (isContentUri) {
                 titleHint.substringAfterLast('.', "").ifBlank {
@@ -177,7 +303,6 @@ class InAppFileViewerViewModel @Inject constructor(
                     }
                 }
             }
-        }
     }
 
     fun toggleFavorite(filePath: String) {
@@ -234,6 +359,7 @@ class InAppFileViewerViewModel @Inject constructor(
                     fileRepository.deleteLocalOfflineCopy(cf)
                     fileRepository.moveToRecycleBin(cf)
                     feedbackController.showSuccessToast("Moved ${cf.displayName} to Recycle Bin")
+                    onDeleted()
                 } else {
                     fileRepository.deleteLocalOfflineCopy(cf)
                     val res = fileRepository.deleteCloudFilePermanently(cf, deleteFromTelegram = true)

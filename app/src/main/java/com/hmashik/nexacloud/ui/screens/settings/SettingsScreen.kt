@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
@@ -116,13 +117,17 @@ import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmashik.nexacloud.BuildConfig
+import com.hmashik.nexacloud.domain.model.AppIconPack
+import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.domain.model.SortField
 import com.hmashik.nexacloud.domain.model.StorageDestinationType
 import com.hmashik.nexacloud.domain.model.ThemeMode
 import com.hmashik.nexacloud.domain.model.ViewMode
+import com.hmashik.nexacloud.ui.components.AppIconSlot
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.RegisterModalBlur
 import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
+import com.hmashik.nexacloud.ui.components.resolveAppIcon
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.i18n.SupportedLanguage
 import com.hmashik.nexacloud.ui.screens.telegram.CircleIconButton
@@ -143,6 +148,8 @@ fun SettingsScreen(
     onOpenSecurityAndBackup: () -> Unit = {},
     onOpenTransfers: () -> Unit = {},
     onOpenStorageDestination: () -> Unit = {},
+    onOpenAppUiStyle: () -> Unit = {},
+    onOpenAppStorageManager: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -151,6 +158,7 @@ fun SettingsScreen(
     val strings = LocalAppStrings.current
 
     var showThemePickerDialog by remember { mutableStateOf(false) }
+    var showIconPackDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showDefaultViewMenu by remember { mutableStateOf(false) }
     var showDevicesDialog by remember { mutableStateOf(false) }
@@ -705,10 +713,45 @@ fun SettingsScreen(
                 }
             }
 
-            // Appearance (Rich Theme Picker + Dynamic Colours + Animations)
+            // Appearance (App UI Style + Rich Theme Picker + Dynamic Colours + Animations)
             item { SettingsSectionTitle(strings.appearanceSection) }
             item {
                 SettingsGroupCard {
+                    val activeUiStyle = remember(state.preferences.appUiStyle) {
+                        AppUiStyle.fromId(state.preferences.appUiStyle)
+                    }
+                    SettingsListItem(
+                        title = strings.appUiStyleLabel,
+                        subtitle = "${activeUiStyle.title} • ${activeUiStyle.description}",
+                        leadingIcon = Icons.Outlined.AutoAwesome,
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "Active",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_app_ui_style"),
+                        onClick = onOpenAppUiStyle
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsListItem(
                         title = strings.themeLabel,
                         subtitle = themeSummary,
@@ -723,6 +766,36 @@ fun SettingsScreen(
                             )
                         },
                         onClick = { showThemePickerDialog = true }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    val activeIconPack = remember(state.preferences.appIconPackId) {
+                        AppIconPack.fromId(state.preferences.appIconPackId)
+                    }
+                    SettingsListItem(
+                        title = "App Icon System (10 Styles)",
+                        subtitle = "${activeIconPack.title} • ${activeIconPack.subtitle}",
+                        leadingIcon = resolveAppIcon(activeIconPack, AppIconSlot.TOOLS, selected = true),
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = resolveAppIcon(activeIconPack, AppIconSlot.HOME, selected = true),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Icon(
+                                    imageVector = resolveAppIcon(activeIconPack, AppIconSlot.FILES, selected = false),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_app_icon_pack"),
+                        onClick = { showIconPackDialog = true }
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     val currentLanguage = remember(state.preferences.languageCode) {
@@ -1244,6 +1317,21 @@ fun SettingsScreen(
                         leadingIcon = Icons.Outlined.DeleteOutline,
                         onClick = { viewModel.cleanupDownloads() }
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    SettingsListItem(
+                        title = strings.storageManagerLabel,
+                        subtitle = strings.storageManagerSubtitle,
+                        leadingIcon = Icons.Outlined.CloudQueue,
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_app_storage_manager"),
+                        onClick = onOpenAppStorageManager
+                    )
                 }
             }
 
@@ -1299,6 +1387,17 @@ fun SettingsScreen(
                 viewModel.setThemePreset(state.preferences.themePresetId, hex)
             },
             onDismiss = { showThemePickerDialog = false }
+        )
+    }
+
+    if (showIconPackDialog) {
+        IconPackPickerDialog(
+            currentPackId = state.preferences.appIconPackId,
+            onSelectPack = { packId ->
+                viewModel.setAppIconPack(packId)
+                showIconPackDialog = false
+            },
+            onDismiss = { showIconPackDialog = false }
         )
     }
 
@@ -1647,6 +1746,121 @@ private fun ThemePickerDialog(
                 ) {
                     TextButton(onClick = onDismiss) {
                         Text("Done", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconPackPickerDialog(
+    currentPackId: String,
+    onSelectPack: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    RegisterModalBlur()
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            tonalElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 580.dp)
+                    .padding(20.dp)
+            ) {
+                Text(
+                    text = "App Icon System",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Choose from 10 distinct icon styles applied across tabs & actions",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppIconPack.entries.forEach { pack ->
+                        val selected = pack.id.equals(currentPackId, ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectPack(pack.id) }
+                                .testTag("icon_pack_${pack.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pack.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = pack.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        listOf(
+                                            AppIconSlot.HOME,
+                                            AppIconSlot.FILES,
+                                            AppIconSlot.SEARCH,
+                                            AppIconSlot.TOOLS,
+                                            AppIconSlot.UPLOAD
+                                        ).forEach { slot ->
+                                            Icon(
+                                                imageVector = resolveAppIcon(pack, slot, selected = true),
+                                                contentDescription = null,
+                                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Close", fontWeight = FontWeight.Bold)
                     }
                 }
             }

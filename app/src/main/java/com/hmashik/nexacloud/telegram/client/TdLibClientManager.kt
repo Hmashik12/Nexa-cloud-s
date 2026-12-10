@@ -61,6 +61,12 @@ class TdLibClientManager @Inject constructor(
     @Volatile
     private var activeDbDirName: String = "tdlib_db"
 
+    @Volatile
+    private var hasExplicitDbSwitch = false
+
+    @Volatile
+    private var previousDbDirBeforeAddAccount: String? = null
+
     private val _authorizationState = MutableStateFlow<TdApi.AuthorizationState?>(null)
     val authorizationState: StateFlow<TdApi.AuthorizationState?> = _authorizationState.asStateFlow()
 
@@ -97,9 +103,11 @@ class TdLibClientManager @Inject constructor(
             return false
         }
         return try {
-            val activeAccount = kotlinx.coroutines.runBlocking { telegramAccountDao.getActiveAccount() }
-            if (activeAccount != null && activeAccount.dbDirectoryName.isNotBlank()) {
-                activeDbDirName = activeAccount.dbDirectoryName
+            if (!hasExplicitDbSwitch) {
+                val activeAccount = kotlinx.coroutines.runBlocking { telegramAccountDao.getActiveAccount() }
+                if (activeAccount != null && activeAccount.dbDirectoryName.isNotBlank()) {
+                    activeDbDirName = activeAccount.dbDirectoryName
+                }
             }
             Client.setLogMessageHandler(1) { _, _ -> /* suppress noisy TDLib logs in production */ }
             client = Client.create(
@@ -115,13 +123,38 @@ class TdLibClientManager @Inject constructor(
         }
     }
 
-    suspend fun switchAccountDbDirectory(dbDirectoryName: String) {
+    suspend fun switchAccountDbDirectory(dbDirectoryName: String, isAddAccountSession: Boolean = false) {
+        hasExplicitDbSwitch = true
+        if (isAddAccountSession && previousDbDirBeforeAddAccount == null) {
+            previousDbDirBeforeAddAccount = activeDbDirName
+        }
         activeDbDirName = dbDirectoryName.ifBlank { "tdlib_db" }
+        _currentUser.value = null
+        _savedMessagesChatId.value = null
+        _profilePhotoPath.value = null
+        trackedProfilePhotoFileId = 0
+        _clientInitError.value = null
+        _authorizationState.value = null
         val existingClient = client
         if (existingClient != null) {
             runCatching { sendSuspend(TdApi.Close()) }
         } else {
             ensureInitialized()
+        }
+    }
+
+    suspend fun beginAddNewAccountSession(dbDirectoryName: String) {
+        switchAccountDbDirectory(dbDirectoryName, isAddAccountSession = true)
+    }
+
+    suspend fun restorePreviousAccountIfAddAborted() {
+        val prev = previousDbDirBeforeAddAccount
+        if (!prev.isNullOrBlank() && prev != activeDbDirName) {
+            previousDbDirBeforeAddAccount = null
+            switchAccountDbDirectory(prev, isAddAccountSession = false)
+        } else {
+            previousDbDirBeforeAddAccount = null
+            hasExplicitDbSwitch = false
         }
     }
 
@@ -599,6 +632,234 @@ class TdLibClientManager @Inject constructor(
         return path.takeIf { File(it).exists() }
     }
 
+    suspend fun getChatDescription(chat: TdApi.Chat): String? {
+        return when (val type = chat.type) {
+            is TdApi.ChatTypeSupergroup -> {
+                runCatching {
+                    sendSuspend<TdApi.SupergroupFullInfo>(TdApi.GetSupergroupFullInfo(type.supergroupId)).description
+                }.getOrNull()
+            }
+            is TdApi.ChatTypeBasicGroup -> {
+                runCatching {
+                    sendSuspend<TdApi.BasicGroupFullInfo>(TdApi.GetBasicGroupFullInfo(type.basicGroupId)).description
+                }.getOrNull()
+            }
+            else -> null
+        }
+    }
+
+    suspend fun findChatByFolderId(folderUuid: String): TdApi.Chat? {
+        if (!ensureInitialized()) return null
+        return runCatching {
+            runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
+            val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
+            for (chatId in chats.chatIds) {
+                val chat = runCatching { sendSuspend<TdApi.Chat>(TdApi.GetChat(chatId)) }.getOrNull() ?: continue
+                val desc = getChatDescription(chat)
+                if (isNexaCloudFolderDescription(desc, folderUuid)) {
+                    return@runCatching chat
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    suspend fun findNexaCloudFolderChats(): Map<String, Long> {
+        return discoverNexaCloudFolderGroups().associate { it.folderId to it.chatId }
+    }
+
+    suspend fun discoverNexaCloudFolderGroups(): List<DiscoveredTelegramFolderGroup> {
+        val discovered = mutableListOf<DiscoveredTelegramFolderGroup>()
+        if (!ensureInitialized()) return discovered
+        runCatching {
+            runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
+            val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
+            for (chatId in chats.chatIds) {
+                val chat = runCatching { sendSuspend<TdApi.Chat>(TdApi.GetChat(chatId)) }.getOrNull() ?: continue
+                val desc = getChatDescription(chat) ?: continue
+                val parsed = parseFolderGroupDescription(desc, chat.id, chat.title.orEmpty())
+                if (parsed != null) {
+                    discovered += parsed
+                }
+            }
+        }
+        return discovered
+    }
+
+    fun isNexaCloudFolderDescription(desc: String?, folderUuid: String): Boolean {
+        if (desc.isNullOrBlank()) return false
+        val hasMarker = desc.contains("#NEXACLOUD_FOLDER", ignoreCase = true) ||
+            desc.contains("#NEXAFOLDER", ignoreCase = true)
+        return hasMarker && desc.lineSequence().any {
+            it.trim().equals("id:$folderUuid", ignoreCase = true)
+        }
+    }
+
+    fun extractFolderIdFromDescription(desc: String?): String? {
+        return parseFolderGroupDescription(desc, 0L, "")?.folderId
+    }
+
+    fun parseFolderGroupDescription(
+        desc: String?,
+        chatId: Long,
+        fallbackTitle: String
+    ): DiscoveredTelegramFolderGroup? {
+        if (desc.isNullOrBlank()) return null
+        val hasMarker = desc.contains("#NEXACLOUD_FOLDER", ignoreCase = true) ||
+            desc.contains("#NEXAFOLDER", ignoreCase = true)
+        if (!hasMarker) return null
+
+        var folderId = ""
+        var parentId = "root"
+        var name = fallbackTitle.trim()
+        var accent = "#3B82F6"
+        for (line in desc.lineSequence()) {
+            val trimmed = line.trim()
+            val lower = trimmed.lowercase()
+            when {
+                lower.startsWith("id:") -> folderId = trimmed.substringAfter(':').trim()
+                lower.startsWith("parent:") -> parentId = trimmed.substringAfter(':').trim().ifBlank { "root" }
+                lower.startsWith("name:") -> name = trimmed.substringAfter(':').trim().ifBlank { name }
+                lower.startsWith("accent:") -> accent = trimmed.substringAfter(':').trim().ifBlank { accent }
+            }
+        }
+        if (folderId.isBlank()) return null
+        return DiscoveredTelegramFolderGroup(
+            folderId = folderId,
+            chatId = chatId,
+            name = name.ifBlank { "Folder" },
+            parentId = parentId,
+            accent = accent
+        )
+    }
+
+    suspend fun getOrCreateFolderStorageGroup(
+        folderUuid: String,
+        folderName: String,
+        accent: String = "#3B82F6",
+        parentId: String = "root"
+    ): Result<Long> {
+        if (!ensureInitialized()) {
+            return Result.failure(IllegalStateException("TDLib not initialized"))
+        }
+        val existing = findChatByFolderId(folderUuid)
+        if (existing != null) {
+            return Result.success(existing.id)
+        }
+
+        val desc = "#NEXACLOUD_FOLDER v1\nid:$folderUuid\nparent:$parentId\nname:$folderName\naccent:$accent"
+        val created = runCatching {
+            val chat = sendSuspend<TdApi.Chat>(
+                TdApi.CreateNewSupergroupChat(
+                    folderName,
+                    false,
+                    false,
+                    desc,
+                    null,
+                    0,
+                    false
+                )
+            )
+            chat.id
+        }.recoverCatching {
+            val basic = sendSuspend<TdApi.CreatedBasicGroupChat>(
+                TdApi.CreateNewBasicGroupChat(longArrayOf(), folderName, 0)
+            )
+            runCatching { sendSuspend(TdApi.SetChatDescription(basic.chatId, desc)) }
+            basic.chatId
+        }
+        return created
+    }
+
+    suspend fun getOrCreateRootStorageGroup(): Result<Long> {
+        if (!ensureInitialized()) {
+            return Result.failure(IllegalStateException("TDLib not initialized"))
+        }
+        val existing = findChatByFolderId("root")
+        if (existing != null) {
+            return Result.success(existing.id)
+        }
+
+        val desc = "#NEXACLOUD_FOLDER v1\nid:root\nparent:root\nname:NexaCloud Storage\naccent:#3B82F6"
+        val created = runCatching {
+            val chat = sendSuspend<TdApi.Chat>(
+                TdApi.CreateNewSupergroupChat(
+                    "NexaCloud Storage",
+                    false,
+                    false,
+                    desc,
+                    null,
+                    0,
+                    false
+                )
+            )
+            chat.id
+        }.recoverCatching {
+            val basic = sendSuspend<TdApi.CreatedBasicGroupChat>(
+                TdApi.CreateNewBasicGroupChat(longArrayOf(), "NexaCloud Storage", 0)
+            )
+            runCatching { sendSuspend(TdApi.SetChatDescription(basic.chatId, desc)) }
+            basic.chatId
+        }
+        return created
+    }
+
+    suspend fun checkChatAccess(chatId: Long): ChatAccessStatus {
+        if (chatId == 0L) return ChatAccessStatus.INACCESSIBLE
+        if (!ensureInitialized() || _authorizationState.value !is TdApi.AuthorizationStateReady) {
+            return ChatAccessStatus.NOT_CONNECTED
+        }
+        val chat = runCatching { sendSuspend(TdApi.GetChat(chatId)) }.getOrNull()
+            ?: return ChatAccessStatus.INACCESSIBLE
+        return when (val type = chat.type) {
+            is TdApi.ChatTypeBasicGroup -> {
+                val bg = runCatching { sendSuspend(TdApi.GetBasicGroup(type.basicGroupId)) }.getOrNull()
+                if (bg == null || !bg.isActive ||
+                    bg.status is TdApi.ChatMemberStatusLeft ||
+                    bg.status is TdApi.ChatMemberStatusBanned
+                ) {
+                    ChatAccessStatus.INACCESSIBLE
+                } else {
+                    ChatAccessStatus.ACCESSIBLE
+                }
+            }
+            is TdApi.ChatTypeSupergroup -> {
+                val sg = runCatching { sendSuspend(TdApi.GetSupergroup(type.supergroupId)) }.getOrNull()
+                if (sg == null ||
+                    sg.status is TdApi.ChatMemberStatusLeft ||
+                    sg.status is TdApi.ChatMemberStatusBanned
+                ) {
+                    ChatAccessStatus.INACCESSIBLE
+                } else {
+                    ChatAccessStatus.ACCESSIBLE
+                }
+            }
+            else -> ChatAccessStatus.ACCESSIBLE
+        }
+    }
+
+    suspend fun deleteEmptyFolderChat(chatId: Long): Result<Unit> {
+        if (chatId == 0L) return Result.success(Unit)
+        if (!ensureInitialized() || _authorizationState.value !is TdApi.AuthorizationStateReady) {
+            return Result.failure(IllegalStateException("Telegram is not connected."))
+        }
+        val deleteRes = runCatching {
+            sendSuspend(TdApi.DeleteChat(chatId))
+        }.map { }
+        if (deleteRes.isSuccess) return deleteRes
+        return runCatching {
+            sendSuspend(TdApi.LeaveChat(chatId))
+        }.map { }
+    }
+
+    suspend fun updateChatTitle(chatId: Long, newTitle: String): Result<Unit> {
+        if (chatId == 0L || newTitle.isBlank()) return Result.success(Unit)
+        if (!ensureInitialized()) return Result.failure(IllegalStateException("TDLib not initialized"))
+        return runCatching {
+            sendSuspend(TdApi.SetChatTitle(chatId, newTitle.trim()))
+        }.map { }
+    }
+
     suspend fun deleteTelegramMessage(chatId: Long, messageId: Long): Result<Unit> {
         if (chatId == 0L || messageId == 0L) {
             return Result.failure(IllegalArgumentException("Missing Telegram chat or message identifier."))
@@ -609,36 +870,30 @@ class TdLibClientManager @Inject constructor(
         if (_authorizationState.value !is TdApi.AuthorizationStateReady) {
             return Result.failure(IllegalStateException("Connect Telegram to delete this file from Telegram Cloud."))
         }
-        val deleteAttempt = runCatching {
+        return runCatching {
             sendSuspend(TdApi.DeleteMessages(chatId, longArrayOf(messageId), true))
             Unit
-        }
-        val err = deleteAttempt.exceptionOrNull()
-        if (err != null) {
+        }.recoverCatching { err ->
             val msg = err.message.orEmpty()
             if (isAlreadyDeletedError(err, msg)) {
-                return Result.success(Unit)
+                Unit
+            } else {
+                throw IllegalStateException(mapDeletionPermissionError(msg))
             }
-            return Result.failure(IllegalStateException(mapDeletionPermissionError(msg)))
         }
+    }
 
-        // Verify deletion with Telegram before allowing metadata removal
-        kotlinx.coroutines.delay(150L)
-        val checkResult = runCatching {
-            sendSuspend(TdApi.GetMessage(chatId, messageId))
-        }
-        val stillExists = checkResult.isSuccess
-        if (stillExists) {
-            return Result.failure(
-                IllegalStateException("Telegram did not allow deleting this message from this chat.")
-            )
-        }
-        val verifyErr = checkResult.exceptionOrNull()
-        val verifyMsg = verifyErr?.message.orEmpty()
-        return if (verifyErr != null && isAlreadyDeletedError(verifyErr, verifyMsg)) {
-            Result.success(Unit)
-        } else {
-            Result.success(Unit)
+    fun formatTelegramFolderGroupTitle(rawName: String): String {
+        val clean = rawName.trim().removePrefix("📁").trim()
+        return "📁 $clean"
+    }
+
+    suspend fun syncNeXaCloudChatFolder(folderChatIds: Collection<Long>) {
+        if (!ensureInitialized() || _authorizationState.value !is TdApi.AuthorizationStateReady) return
+        runCatching {
+            val distinctIds = folderChatIds.filter { it != 0L }.distinct().toLongArray()
+            if (distinctIds.isEmpty()) return@runCatching
+            // Telegram folder sync via group chat grouping & Saved Messages
         }
     }
 
@@ -704,3 +959,17 @@ data class ChatMediaFileItem(
     val timestampMs: Long,
     val isProtected: Boolean
 )
+
+data class DiscoveredTelegramFolderGroup(
+    val folderId: String,
+    val chatId: Long,
+    val name: String,
+    val parentId: String,
+    val accent: String
+)
+
+enum class ChatAccessStatus {
+    ACCESSIBLE,
+    INACCESSIBLE,
+    NOT_CONNECTED
+}

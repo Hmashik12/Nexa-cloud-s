@@ -86,4 +86,10 @@ class TelegramAuthViewModel @Inject constructor(
     fun clearError() {
         telegramAuthManager.clearError()
     }
+
+    fun cancelAddAccountAndRestoreIfNeeded() {
+        viewModelScope.launch {
+            telegramAuthManager.cancelAddAccountAndRestoreIfNeeded()
+        }
+    }
 }

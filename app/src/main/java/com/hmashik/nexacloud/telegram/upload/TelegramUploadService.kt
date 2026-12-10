@@ -63,6 +63,9 @@ class TelegramUploadService @Inject constructor(
         fileUuid: String,
         sha256: String,
         folderPath: String = "",
+        folderId: String = "root",
+        parentFolderId: String = "root",
+        mimeType: String = "application/octet-stream",
         onProgress: suspend (UploadProgressInfo) -> Unit
     ): TelegramUploadResult {
         val file = File(localFilePath)
@@ -76,7 +79,8 @@ class TelegramUploadService @Inject constructor(
         }
 
         val chatId = if (targetChatId == null || targetChatId == 0L) {
-            clientManager.ensureSavedMessagesChatId()
+            runCatching { clientManager.getOrCreateRootStorageGroup().getOrThrow() }
+                .getOrElse { clientManager.ensureSavedMessagesChatId() }
         } else {
             runCatching { clientManager.sendSuspend(TdApi.GetChat(targetChatId)) }
                 .onFailure {
@@ -84,19 +88,36 @@ class TelegramUploadService @Inject constructor(
                 }
             targetChatId
         }
-        // The folder path is embedded in the caption so that a fresh install (or another
-        // device) can rebuild the full folder tree with its files during sync instead of
-        // scattering every discovered file loosely at the root.
-        val safeFolderPath = folderPath.trim().trim('/')
+
+        val safeName = displayName.replace("\n", " ").trim()
+        val safeFolder = folderId.ifBlank { "root" }
+        val safeParent = parentFolderId.ifBlank { "root" }
+        val now = System.currentTimeMillis()
         val captionText = buildString {
-            append("#NexaCloud • ").append(displayName)
-            append("\nUUID: ").append(fileUuid)
-            append("\nSHA-256: ").append(sha256)
-            if (safeFolderPath.isNotBlank()) append("\nFolder: ").append(safeFolderPath)
+            append("#NEXACLOUD_FILE v1\n")
+            append("id:").append(fileUuid).append("\n")
+            append("folder:").append(safeFolder).append("\n")
+            append("parent:").append(safeParent).append("\n")
+            append("name:").append(safeName).append("\n")
+            append("type:").append(mimeType).append("\n")
+            append("size:").append(file.length()).append("\n")
+            append("sha256:").append(sha256).append("\n")
+            append("time:").append(now)
+            val cleanPath = folderPath.trim().trim('/')
+            if (cleanPath.isNotBlank()) {
+                append("\nFolder: ").append(cleanPath)
+            }
         }
+
+        val thumbnail = if (file.length() in 1..(35L * 1024L * 1024L) &&
+            (mimeType.startsWith("image/") || mimeType.startsWith("video/"))
+        ) {
+            TdApi.InputThumbnail(TdApi.InputFileLocal(file.absolutePath), 320, 320)
+        } else null
+
         val inputContent = TdApi.InputMessageDocument(
             TdApi.InputFileLocal(file.absolutePath),
-            null,
+            thumbnail,
             true,
             TdApi.FormattedText(captionText, emptyArray())
         )

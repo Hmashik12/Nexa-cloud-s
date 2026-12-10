@@ -74,6 +74,10 @@ class PreferencesDataStore @Inject constructor(
         val STORAGE_DEST_TITLE = stringPreferencesKey("storage_dest_title")
         val STORAGE_DEST_TYPE = stringPreferencesKey("storage_dest_type")
         val STORAGE_DEST_USERNAME = stringPreferencesKey("storage_dest_username")
+        val APP_UI_STYLE = stringPreferencesKey("app_ui_style")
+        val APP_ICON_PACK_ID = stringPreferencesKey("app_icon_pack_id")
+        val VAULT_AUTO_LOCK_SECONDS = longPreferencesKey("vault_auto_lock_seconds")
+        val VAULT_BIOMETRIC_ENABLED = booleanPreferencesKey("vault_biometric_enabled")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.nexaDataStore.data.map { prefs ->
@@ -117,8 +121,12 @@ class PreferencesDataStore @Inject constructor(
             storageDestinationTitle = prefs[Keys.STORAGE_DEST_TITLE]?.takeIf { it.isNotBlank() }
                 ?: UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE,
             storageDestinationType = prefs[Keys.STORAGE_DEST_TYPE]?.takeIf { it.isNotBlank() }
-                ?: com.hmashik.nexacloud.domain.model.StorageDestinationType.SAVED_MESSAGES.name,
-            storageDestinationUsername = prefs[Keys.STORAGE_DEST_USERNAME]?.takeIf { it.isNotBlank() }
+                ?: com.hmashik.nexacloud.domain.model.StorageDestinationType.OWN_GROUP.name,
+            storageDestinationUsername = prefs[Keys.STORAGE_DEST_USERNAME]?.takeIf { it.isNotBlank() },
+            appUiStyle = prefs[Keys.APP_UI_STYLE]?.takeIf { it.isNotBlank() } ?: com.hmashik.nexacloud.domain.model.AppUiStyle.NEXA_PREMIUM.id,
+            appIconPackId = prefs[Keys.APP_ICON_PACK_ID]?.takeIf { it.isNotBlank() } ?: com.hmashik.nexacloud.domain.model.AppIconPack.CHISEL_PRO.id,
+            vaultAutoLockSeconds = prefs[Keys.VAULT_AUTO_LOCK_SECONDS] ?: 0L,
+            vaultBiometricEnabled = prefs[Keys.VAULT_BIOMETRIC_ENABLED] ?: true
         )
     }
 
@@ -353,8 +361,33 @@ class PreferencesDataStore @Inject constructor(
         context.nexaDataStore.edit {
             it[Keys.STORAGE_DEST_CHAT_ID] = 0L
             it[Keys.STORAGE_DEST_TITLE] = UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE
-            it[Keys.STORAGE_DEST_TYPE] = com.hmashik.nexacloud.domain.model.StorageDestinationType.SAVED_MESSAGES.name
+            it[Keys.STORAGE_DEST_TYPE] = com.hmashik.nexacloud.domain.model.StorageDestinationType.OWN_GROUP.name
             it.remove(Keys.STORAGE_DEST_USERNAME)
         }
     }
+
+    suspend fun setAppUiStyle(styleId: String) {
+        context.nexaDataStore.edit {
+            it[Keys.APP_UI_STYLE] = styleId
+        }
+    }
+
+    suspend fun setAppIconPackId(packId: String) {
+        context.nexaDataStore.edit {
+            it[Keys.APP_ICON_PACK_ID] = packId
+        }
+    }
+
+    suspend fun setVaultAutoLockSeconds(seconds: Long) {
+        context.nexaDataStore.edit {
+            it[Keys.VAULT_AUTO_LOCK_SECONDS] = seconds.coerceAtLeast(-1L)
+        }
+    }
+
+    suspend fun setVaultBiometricEnabled(enabled: Boolean) {
+        context.nexaDataStore.edit {
+            it[Keys.VAULT_BIOMETRIC_ENABLED] = enabled
+        }
+    }
 }
+

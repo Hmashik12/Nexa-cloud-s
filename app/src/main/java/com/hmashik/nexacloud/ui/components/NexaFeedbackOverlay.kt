@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaError
 import com.hmashik.nexacloud.ui.theme.NexaInfo
 import com.hmashik.nexacloud.ui.theme.NexaSuccess
@@ -127,7 +129,9 @@ fun NexaFeedbackOverlay(
     val toast by controller.toast.collectAsStateWithLifecycle()
     val successDialog by controller.successDialog.collectAsStateWithLifecycle()
     val alertDialog by controller.alertDialog.collectAsStateWithLifecycle()
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val syncDialog by controller.syncDialog.collectAsStateWithLifecycle()
+    val tokens = LocalAppStyleTokens.current
+    val isDark = tokens.isDark
 
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -160,9 +164,9 @@ fun NexaFeedbackOverlay(
         RegisterModalBlur()
         Dialog(onDismissRequest = { controller.dismissSuccessDialog() }) {
             Surface(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(tokens.dialogCornerRadius),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                border = nexaSurfaceBorder(),
                 tonalElevation = 4.dp
             ) {
                 Column(
@@ -218,7 +222,7 @@ fun NexaFeedbackOverlay(
         RegisterModalBlur()
         AlertDialog(
             onDismissRequest = { controller.dismissAlertDialog() },
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(tokens.dialogCornerRadius),
             icon = {
                 Icon(
                     imageVector = if (dlg.isDestructive) Icons.Outlined.WarningAmber else Icons.Outlined.Info,
@@ -252,6 +256,160 @@ fun NexaFeedbackOverlay(
                     }
                 }
             }
+        )
+    }
+
+    syncDialog?.let { dlg ->
+        RegisterModalBlur()
+        val stats = dlg.stats
+        val hasWarnings = stats.hasWarnings
+        val badgeColor = if (hasWarnings) NexaWarning else NexaSuccess
+        Dialog(onDismissRequest = { controller.dismissSyncDialog() }) {
+            Surface(
+                shape = RoundedCornerShape(tokens.dialogCornerRadius),
+                color = MaterialTheme.colorScheme.surface,
+                border = nexaSurfaceBorder(),
+                tonalElevation = 6.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (hasWarnings) Icons.Outlined.WarningAmber else Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = badgeColor,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = if (hasWarnings) "Sync Completed with Warnings" else "Synchronization Complete",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (stats.newFilesDiscovered > 0) {
+                            "Folder hierarchy and Telegram cloud files are up to date."
+                        } else {
+                            "Checked ${stats.foldersSynced} folder(s) across Telegram Cloud."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SyncStatRow("Folders synced", "${stats.foldersSynced}")
+                            if (stats.foldersReconstructed > 0) {
+                                SyncStatRow("Folders reconstructed", "${stats.foldersReconstructed}")
+                            }
+                            SyncStatRow("New items discovered", "${stats.newFilesDiscovered}")
+                            if (stats.photosSynced > 0) SyncStatRow("Photos", "${stats.photosSynced}")
+                            if (stats.videosSynced > 0) SyncStatRow("Videos", "${stats.videosSynced}")
+                            if (stats.documentsSynced > 0) SyncStatRow("Documents", "${stats.documentsSynced}")
+                            if (stats.audioSynced > 0) SyncStatRow("Audio", "${stats.audioSynced}")
+                            if (stats.otherSynced > 0) SyncStatRow("Other files", "${stats.otherSynced}")
+                            if (stats.duplicatesSkipped > 0) {
+                                SyncStatRow("Existing / skipped", "${stats.duplicatesSkipped}")
+                            }
+                            if (stats.orphanedPlacedInRecovery > 0) {
+                                SyncStatRow("Placed in Recovery", "${stats.orphanedPlacedInRecovery}")
+                            }
+                        }
+                    }
+
+                    if (stats.inaccessibleFolderNames.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Inaccessible folder groups: ${stats.inaccessibleFolderNames.joinToString(", ")}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexaWarning,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    if (stats.errors.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stats.errors.first(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NexaError,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (hasWarnings && dlg.onRetry != null) {
+                            TextButton(
+                                onClick = {
+                                    controller.dismissSyncDialog()
+                                    dlg.onRetry.invoke()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Retry", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Button(
+                            onClick = { controller.dismissSyncDialog() },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Done", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncStatRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }

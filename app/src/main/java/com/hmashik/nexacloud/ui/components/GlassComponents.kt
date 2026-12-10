@@ -34,64 +34,107 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import com.hmashik.nexacloud.domain.model.AppUiStyle
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
+
 @Composable
 fun nexaGlassBorderBrush(): Brush {
-    val isDark = MaterialTheme.colorScheme.background.red < 0.25f &&
-        MaterialTheme.colorScheme.background.green < 0.25f &&
-        MaterialTheme.colorScheme.background.blue < 0.25f
+    val tokens = LocalAppStyleTokens.current
+    val isDark = tokens.isDark
     return Brush.linearGradient(
-        colors = if (isDark) {
-            listOf(
-                Color.White.copy(alpha = 0.24f),
-                Color.White.copy(alpha = 0.06f),
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+        colors = when (tokens.style) {
+            AppUiStyle.LIQUID_GLASS -> if (isDark) {
+                listOf(
+                    Color.White.copy(alpha = 0.36f),
+                    Color.White.copy(alpha = 0.08f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.95f),
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                )
+            }
+            AppUiStyle.MATERIAL_3 -> listOf(
+                MaterialTheme.colorScheme.outlineVariant,
+                MaterialTheme.colorScheme.outlineVariant
             )
-        } else {
-            listOf(
-                MaterialTheme.colorScheme.outline,
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.85f),
-                MaterialTheme.colorScheme.outline
-            )
+            AppUiStyle.NEXA_PREMIUM -> if (isDark) {
+                listOf(
+                    Color.White.copy(alpha = 0.18f),
+                    Color.White.copy(alpha = 0.05f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                )
+            } else {
+                listOf(
+                    MaterialTheme.colorScheme.outline,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.85f),
+                    MaterialTheme.colorScheme.outline
+                )
+            }
         }
     )
 }
 
 @Composable
 fun nexaSurfaceBorder(): BorderStroke {
-    val isDark = MaterialTheme.colorScheme.background.red < 0.25f &&
-        MaterialTheme.colorScheme.background.green < 0.25f &&
-        MaterialTheme.colorScheme.background.blue < 0.25f
-    return if (isDark) {
-        BorderStroke(1.dp, nexaGlassBorderBrush())
+    val tokens = LocalAppStyleTokens.current
+    return if (tokens.style == AppUiStyle.MATERIAL_3) {
+        BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant)
+    } else if (tokens.isDark || tokens.style == AppUiStyle.LIQUID_GLASS) {
+        BorderStroke(tokens.borderWidth, nexaGlassBorderBrush())
     } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outline)
     }
 }
 
 @Composable
 fun NexaGlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
-    containerColor: Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-    elevation: Dp = 6.dp,
+    shape: Shape? = null,
+    containerColor: Color? = null,
+    elevation: Dp? = null,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background.red < 0.25f &&
-        MaterialTheme.colorScheme.background.green < 0.25f &&
-        MaterialTheme.colorScheme.background.blue < 0.25f
+    val tokens = LocalAppStyleTokens.current
+    val resolvedShape = shape ?: RoundedCornerShape(tokens.cardCornerRadius)
+    val resolvedColor = containerColor ?: when (tokens.style) {
+        AppUiStyle.LIQUID_GLASS -> MaterialTheme.colorScheme.surface.copy(alpha = tokens.cardSurfaceAlpha)
+        AppUiStyle.MATERIAL_3 -> MaterialTheme.colorScheme.surfaceContainerLow
+        AppUiStyle.NEXA_PREMIUM -> MaterialTheme.colorScheme.surface.copy(alpha = tokens.cardSurfaceAlpha)
+    }
+    val resolvedElevation = elevation ?: tokens.shadowElevation
     val borderStroke = nexaSurfaceBorder()
     Surface(
-        shape = shape,
-        color = containerColor,
-        shadowElevation = if (isDark) elevation else elevation.coerceAtMost(3.dp),
-        tonalElevation = if (isDark) 2.dp else 0.dp,
+        shape = resolvedShape,
+        color = resolvedColor,
+        shadowElevation = if (tokens.isDark) resolvedElevation else resolvedElevation.coerceAtMost(4.dp),
+        tonalElevation = tokens.tonalElevation,
         border = borderStroke,
         modifier = modifier
-            .clip(shape)
+            .clip(resolvedShape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
-        Column(content = content)
+        Box {
+            if (tokens.style == AppUiStyle.LIQUID_GLASS && tokens.useGlassSpecularHighlights) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    tokens.specularHighlightColor.copy(alpha = 0.22f),
+                                    Color.Transparent,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = if (tokens.isDark) 0.06f else 0.03f)
+                                )
+                            )
+                        )
+                )
+            }
+            Column(content = content)
+        }
     }
 }
 

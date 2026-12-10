@@ -129,20 +129,26 @@ fun TelegramAuthScreen(
         ThemeMode.SYSTEM -> systemDark
     }
 
+    var sawNonReadyState by remember { mutableStateOf(authStep !is TelegramAuthStep.Ready) }
+    if (authStep !is TelegramAuthStep.Ready) {
+        sawNonReadyState = true
+    }
+
     androidx.activity.compose.BackHandler(
-        enabled = isEditingPhone || authStep is TelegramAuthStep.WaitOtpCode || authStep is TelegramAuthStep.WaitTwoStepPassword
+        enabled = true
     ) {
         if (isEditingPhone) {
             viewModel.cancelEditPhoneNumber()
         } else if (authStep is TelegramAuthStep.WaitOtpCode) {
             viewModel.requestEditPhoneNumber()
-        } else if (showBackButton) {
-            onBack()
+        } else {
+            viewModel.cancelAddAccountAndRestoreIfNeeded()
+            if (showBackButton) onBack()
         }
     }
 
     LaunchedEffect(authStep) {
-        if (authStep is TelegramAuthStep.Ready) {
+        if (sawNonReadyState && authStep is TelegramAuthStep.Ready) {
             onAuthenticated()
         }
     }

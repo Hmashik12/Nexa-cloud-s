@@ -279,3 +279,87 @@ interface LoginActivityDao {
     @Query("DELETE FROM login_activity")
     suspend fun clearAll()
 }
+
+@Dao
+interface PersonAlbumDao {
+    @Query("SELECT * FROM person_albums WHERE isHidden = 0 ORDER BY photoCount DESC")
+    fun observeAllPersonAlbums(): Flow<List<PersonAlbumEntity>>
+
+    @Query("SELECT * FROM person_albums WHERE id = :id LIMIT 1")
+    suspend fun getAlbumById(id: String): PersonAlbumEntity?
+
+    @Query("SELECT * FROM person_albums")
+    suspend fun getAllAlbumsOnce(): List<PersonAlbumEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(album: PersonAlbumEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(albums: List<PersonAlbumEntity>)
+
+    @Query("UPDATE person_albums SET displayName = :newName, updatedAt = :now WHERE id = :id")
+    suspend fun renameAlbum(id: String, newName: String, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE person_albums SET coverImageUri = :coverUri, updatedAt = :now WHERE id = :id")
+    suspend fun updateCover(id: String, coverUri: String, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE person_albums SET isHidden = 1, updatedAt = :now WHERE id = :id")
+    suspend fun hideAlbum(id: String, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM person_albums WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM person_albums")
+    suspend fun clearAll()
+}
+
+@Dao
+interface VaultDao {
+    @Query("SELECT * FROM vault_items ORDER BY addedAt DESC")
+    fun observeAllVaultItems(): Flow<List<VaultItemEntity>>
+
+    @Query("SELECT * FROM vault_folders ORDER BY name ASC")
+    fun observeAllVaultFolders(): Flow<List<VaultFolderEntity>>
+
+    @Query("SELECT * FROM vault_items")
+    suspend fun getAllVaultItemsOnce(): List<VaultItemEntity>
+
+    @Query("SELECT * FROM vault_items WHERE uuid = :uuid LIMIT 1")
+    suspend fun getVaultItemByUuid(uuid: String): VaultItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItem(item: VaultItemEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItems(items: List<VaultItemEntity>)
+
+    @Query("UPDATE vault_items SET folderId = :folderId, modifiedAt = :now WHERE uuid = :uuid")
+    suspend fun moveItemToFolder(uuid: String, folderId: String, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM vault_items WHERE uuid = :uuid")
+    suspend fun deleteItemByUuid(uuid: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFolder(folder: VaultFolderEntity)
+
+    @Query("UPDATE vault_folders SET name = :name, modifiedAt = :now WHERE id = :id")
+    suspend fun renameFolder(id: String, name: String, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE vault_items SET folderId = :targetFolderId, modifiedAt = :now WHERE folderId = :oldFolderId")
+    suspend fun reassignItemsFromFolder(
+        oldFolderId: String,
+        targetFolderId: String = VaultFolderEntity.VAULT_ROOT_FOLDER_ID,
+        now: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM vault_folders WHERE id = :id")
+    suspend fun deleteFolderById(id: String)
+
+    @Query("DELETE FROM vault_items")
+    suspend fun clearAllItems()
+
+    @Query("DELETE FROM vault_folders")
+    suspend fun clearAllFolders()
+}
+
+

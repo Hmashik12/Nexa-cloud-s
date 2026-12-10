@@ -109,8 +109,10 @@ import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
 import com.hmashik.nexacloud.ui.components.ViewModeSelectorButton
 import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
 import com.hmashik.nexacloud.ui.components.nexaThreeSecondHoldMenu
+import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.screens.telegram.CircleIconButton
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaError
 import com.hmashik.nexacloud.ui.theme.NexaPrimaryBlue
 import com.hmashik.nexacloud.ui.theme.NexaWarning
@@ -129,6 +131,7 @@ fun FilesScreen(
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val rootStoragePath = remember {
         android.os.Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
@@ -569,11 +572,24 @@ fun FilesScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 100.dp)
         ) {
+            val isM3 = tokens.style == AppUiStyle.MATERIAL_3
+            val barBg = if (isM3) {
+                MaterialTheme.colorScheme.inverseSurface
+            } else {
+                Color(0xFF141B2B).copy(alpha = 0.94f)
+            }
+            val barFg = if (isM3) MaterialTheme.colorScheme.inverseOnSurface else Color.White
+            val barBorder = if (isM3) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            } else {
+                BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+            }
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF14171F).copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                shape = RoundedCornerShape(tokens.cardCornerRadius),
+                color = barBg,
+                border = barBorder,
                 tonalElevation = 8.dp,
+                shadowElevation = 12.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -586,13 +602,13 @@ fun FilesScreen(
                             text = "${state.selectedPaths.size} selected",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = barFg
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = "Select All",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = barFg.copy(alpha = 0.88f),
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable { viewModel.selectAllFiles() }
@@ -601,7 +617,7 @@ fun FilesScreen(
                             Text(
                                 text = "Clear",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = barFg.copy(alpha = 0.72f),
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable { viewModel.clearSelection() }
@@ -616,10 +632,10 @@ fun FilesScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        DeviceBatchPill(Icons.Outlined.CloudUpload, "Upload") { viewModel.batchUploadSelected() }
-                        DeviceBatchPill(Icons.Outlined.SaveAlt, "Save") { viewModel.batchSaveSelectedToNexaCloud() }
-                        DeviceBatchPill(Icons.Outlined.Archive, "ZIP") { viewModel.batchCompressSelected() }
-                        DeviceBatchPill(Icons.Outlined.Delete, "Delete", tint = Color(0xFFFCA5A5)) {
+                        DeviceBatchPill(Icons.Outlined.CloudUpload, "Upload", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchUploadSelected() }
+                        DeviceBatchPill(Icons.Outlined.SaveAlt, "Save", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchSaveSelectedToNexaCloud() }
+                        DeviceBatchPill(Icons.Outlined.Archive, "ZIP", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchCompressSelected() }
+                        DeviceBatchPill(Icons.Outlined.Delete, "Delete", tint = Color(0xFFFCA5A5), pillBg = Color(0xFFFCA5A5).copy(alpha = 0.16f)) {
                             if (state.confirmBeforeDeleting) confirmBatchDelete = true
                             else viewModel.batchDeleteSelected()
                         }
@@ -671,11 +687,12 @@ private fun DeviceBatchPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color = Color.White,
+    pillBg: Color = Color.White.copy(alpha = 0.12f),
     onClick: () -> Unit
 ) {
     Surface(
         shape = CircleShape,
-        color = Color.White.copy(alpha = 0.12f),
+        color = pillBg,
         modifier = Modifier
             .clip(CircleShape)
             .clickable { onClick() }

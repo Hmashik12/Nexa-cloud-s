@@ -718,4 +718,123 @@ object NexaChiselIcons {
             }
         }.build()
     }
+
+    val HouseFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ChiselHouseFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                fill = StrokeBrush,
+                pathFillType = PathFillType.EvenOdd
+            ) {
+                moveTo(12f, 2.6f)
+                lineTo(22f, 10.6f)
+                lineTo(19.5f, 10.6f)
+                lineTo(19.5f, 20.8f)
+                lineTo(14.6f, 20.8f)
+                lineTo(14.6f, 13.8f)
+                lineTo(9.4f, 13.8f)
+                lineTo(9.4f, 20.8f)
+                lineTo(4.5f, 20.8f)
+                lineTo(4.5f, 10.6f)
+                lineTo(2f, 10.6f)
+                close()
+            }
+        }.build()
+    }
+
+    val FolderFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ChiselFolderFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = StrokeBrush) {
+                moveTo(2.5f, 5.0f)
+                lineTo(9.4f, 5.0f)
+                lineTo(11.4f, 7.4f)
+                lineTo(21.5f, 7.4f)
+                lineTo(21.5f, 19.2f)
+                lineTo(2.5f, 19.2f)
+                close()
+            }
+        }.build()
+    }
+
+    val SearchFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ChiselSearchFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = StrokeBrush) {
+                moveTo(7.6f, 3.0f)
+                lineTo(13.4f, 3.0f)
+                lineTo(17.5f, 7.1f)
+                lineTo(17.5f, 12.9f)
+                lineTo(13.4f, 17.0f)
+                lineTo(7.6f, 17.0f)
+                lineTo(3.5f, 12.9f)
+                lineTo(3.5f, 7.1f)
+                close()
+            }
+            path(
+                stroke = StrokeBrush,
+                strokeLineWidth = 2.4f,
+                strokeLineCap = StrokeCap.Square,
+                strokeLineJoin = StrokeJoin.Miter
+            ) {
+                moveTo(15.5f, 15.0f)
+                lineTo(20.8f, 20.3f)
+            }
+        }.build()
+    }
+
+    val GridToolsFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ChiselGridToolsFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(fill = StrokeBrush) {
+                moveTo(3.25f, 3.25f)
+                lineTo(10.5f, 3.25f)
+                lineTo(10.5f, 10.5f)
+                lineTo(3.25f, 10.5f)
+                close()
+            }
+            path(fill = StrokeBrush) {
+                moveTo(13.5f, 3.25f)
+                lineTo(18.6f, 3.25f)
+                lineTo(20.75f, 5.4f)
+                lineTo(20.75f, 10.5f)
+                lineTo(13.5f, 10.5f)
+                close()
+            }
+            path(fill = StrokeBrush) {
+                moveTo(3.25f, 13.5f)
+                lineTo(10.5f, 13.5f)
+                lineTo(10.5f, 20.75f)
+                lineTo(3.25f, 20.75f)
+                close()
+            }
+            path(fill = StrokeBrush) {
+                moveTo(13.5f, 13.5f)
+                lineTo(20.75f, 13.5f)
+                lineTo(20.75f, 20.75f)
+                lineTo(13.5f, 20.75f)
+                close()
+            }
+        }.build()
+    }
 }

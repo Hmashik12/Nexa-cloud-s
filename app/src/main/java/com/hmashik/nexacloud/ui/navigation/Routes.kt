@@ -41,6 +41,7 @@ sealed interface AppRoute {
     ) : AppRoute
 
     @Serializable data object Settings : AppRoute
+    @Serializable data object AppUiStyleSettings : AppRoute
     @Serializable data object StorageDestination : AppRoute
     @Serializable data object Transfers : AppRoute
 
@@ -66,6 +67,11 @@ sealed interface AppRoute {
     @Serializable data object CloudReconciliation : AppRoute
     @Serializable data object AutomationRules : AppRoute
     @Serializable data object SecurityAndBackup : AppRoute
+    @Serializable data object PeopleAlbums : AppRoute
+    @Serializable data class PeopleAlbumDetail(
+        val albumId: String
+    ) : AppRoute
+    @Serializable data object AppStorageManager : AppRoute
 
     // Authentication destinations
     @Serializable data object TelegramAuth : AppRoute

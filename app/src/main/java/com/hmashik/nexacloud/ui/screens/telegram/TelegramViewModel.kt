@@ -692,48 +692,15 @@ class TelegramViewModel @Inject constructor(
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
-            feedbackController.showSyncToast("Syncing Telegram Cloud…")
-            var discoveredCount = 0
+            feedbackController.showSyncToast("Syncing folder-aware Telegram Cloud…")
             runCatching {
-                syncRepository.triggerManualSync()
-                if (uiState.value.authStep is TelegramAuthStep.Ready) {
-                    val existingIds = fileRepository.getExistingMessageIds()
-                    val remoteSaved = telegramDownloadService.fetchRecentSavedMessagesFiles()
-                    val deviceId = preferencesDataStore.getOrCreateDeviceId()
-                    for (item in remoteSaved) {
-                        if (item.messageId !in existingIds) {
-                            val targetFolderId = runCatching { fileRepository.findOrCreateFolderPath(item.folderPath) }
-                                .getOrDefault(CloudFile.ROOT_FOLDER_ID)
-                            fileRepository.registerUploadedFile(
-                                CloudFile(
-                                    uuid = UUID.randomUUID().toString(),
-                                    originalName = item.fileName,
-                                    displayName = item.fileName,
-                                    mimeType = item.mimeType,
-                                    sizeBytes = item.sizeBytes,
-                                    sha256 = "",
-                                    folderId = targetFolderId,
-                                    telegramChatId = item.chatId,
-                                    telegramMessageId = item.messageId,
-                                    telegramFileId = item.fileId,
-                                    telegramRemoteFileId = item.remoteFileId,
-                                    uploadedAt = item.timestampMs,
-                                    modifiedAt = item.timestampMs,
-                                    uploadedDeviceId = deviceId,
-                                    revision = 1L,
-                                    syncPending = true
-                                )
-                            )
-                            discoveredCount++
-                        }
-                    }
+                fileRepository.performFolderAwareCloudSync(limitPerChat = 100)
+            }.onSuccess { stats ->
+                if (stats.errors.isNotEmpty() && stats.newFilesDiscovered == 0 && stats.foldersSynced == 0) {
+                    feedbackController.showErrorToast(stats.errors.first())
+                } else {
+                    feedbackController.showSyncSuccessDialog(stats) { syncCloudNow() }
                 }
-            }.onSuccess {
-                feedbackController.showSuccessDialog(
-                    "Cloud Sync Complete",
-                    if (discoveredCount > 0) "Synced metadata and discovered $discoveredCount new file(s) from Telegram Cloud."
-                    else "Your Telegram Cloud and metadata are up to date."
-                )
             }.onFailure { err ->
                 feedbackController.showErrorToast(err.localizedMessage ?: "Cloud sync failed.")
             }

@@ -5,12 +5,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -130,7 +137,9 @@ import com.hmashik.nexacloud.ui.components.Nexa3DGlassFab
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
 import com.hmashik.nexacloud.ui.components.nexaThreeSecondHoldMenu
+import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaSuccess
 import com.hmashik.nexacloud.ui.theme.parseFolderColor
 import com.hmashik.nexacloud.utils.ApkInstallerHelper
@@ -154,10 +163,21 @@ fun TelegramScreen(
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val showScrollFab by remember { derivedStateOf { gridState.firstVisibleItemIndex >= 2 } }
     val inSelectionMode = state.selectedFileIds.isNotEmpty()
+    val syncSpinTransition = rememberInfiniteTransition(label = "cloud_header_sync_spin")
+    val syncAngle by syncSpinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cloud_header_sync_angle"
+    )
 
     LaunchedEffect(initialFolderId) {
         if (initialFolderId != CloudFile.ROOT_FOLDER_ID) {
@@ -409,10 +429,48 @@ fun TelegramScreen(
                             }
                         }
                         Spacer(modifier = Modifier.width(12.dp))
-                        TopBarTransferShortcutButton(
-                            activeCount = state.activeTransferCount,
-                            onClick = onOpenTransfers
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (state.isSyncing) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                border = nexaSurfaceBorder(),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        if (tgProfile == null) onOpenAuth() else viewModel.syncCloudNow()
+                                    }
+                                    .testTag("cloud_sync_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Sync,
+                                        contentDescription = if (state.isSyncing) "Syncing Cloud" else "Sync Cloud",
+                                        tint = if (state.isSyncing) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier
+                                            .size(21.dp)
+                                            .graphicsLayer {
+                                                rotationZ = if (state.isSyncing) syncAngle else 0f
+                                            }
+                                    )
+                                }
+                            }
+                            TopBarTransferShortcutButton(
+                                activeCount = state.activeTransferCount,
+                                onClick = onOpenTransfers
+                            )
+                        }
                     }
 
                     Row(
@@ -982,11 +1040,24 @@ fun TelegramScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 100.dp)
         ) {
+            val isM3 = tokens.style == AppUiStyle.MATERIAL_3
+            val barBg = if (isM3) {
+                MaterialTheme.colorScheme.inverseSurface
+            } else {
+                Color(0xFF141B2B).copy(alpha = 0.94f)
+            }
+            val barFg = if (isM3) MaterialTheme.colorScheme.inverseOnSurface else Color.White
+            val barBorder = if (isM3) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            } else {
+                BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+            }
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF14171F).copy(alpha = 0.94f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                shape = RoundedCornerShape(tokens.cardCornerRadius),
+                color = barBg,
+                border = barBorder,
                 tonalElevation = 8.dp,
+                shadowElevation = 12.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -999,13 +1070,13 @@ fun TelegramScreen(
                             text = "${state.selectedFileIds.size} selected",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = barFg
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = "Select All",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = barFg.copy(alpha = 0.88f),
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable { viewModel.selectAllInCurrentFolder() }
@@ -1014,7 +1085,7 @@ fun TelegramScreen(
                             Text(
                                 text = "Clear",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = barFg.copy(alpha = 0.72f),
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable { viewModel.clearSelection() }
@@ -1029,12 +1100,12 @@ fun TelegramScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        BatchActionPill(Icons.Outlined.Download, "Download") { viewModel.batchDownloadSelected() }
-                        BatchActionPill(Icons.Outlined.SaveAlt, "Save to Phone") { viewModel.batchSaveToDevice(context) }
-                        BatchActionPill(Icons.Outlined.Star, "Favorite") { viewModel.batchToggleFavoriteSelected() }
-                        BatchActionPill(Icons.Outlined.DriveFileMove, "Move") { showBatchMoveDialog = true }
-                        BatchActionPill(Icons.Outlined.VisibilityOff, "Vault") { viewModel.batchHideSelectedToVault() }
-                        BatchActionPill(Icons.Outlined.Delete, "Delete", tint = Color(0xFFFCA5A5)) {
+                        BatchActionPill(Icons.Outlined.Download, "Download", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchDownloadSelected() }
+                        BatchActionPill(Icons.Outlined.SaveAlt, "Save to Phone", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchSaveToDevice(context) }
+                        BatchActionPill(Icons.Outlined.Star, "Favorite", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchToggleFavoriteSelected() }
+                        BatchActionPill(Icons.Outlined.DriveFileMove, "Move", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { showBatchMoveDialog = true }
+                        BatchActionPill(Icons.Outlined.VisibilityOff, "Vault", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchHideSelectedToVault() }
+                        BatchActionPill(Icons.Outlined.Delete, "Delete", tint = Color(0xFFFCA5A5), pillBg = Color(0xFFFCA5A5).copy(alpha = 0.16f)) {
                             if (state.confirmBeforeDeleting) confirmBatchDelete = true
                             else viewModel.batchDeleteSelected()
                         }
@@ -1320,11 +1391,12 @@ private fun BatchActionPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color = Color.White,
+    pillBg: Color = Color.White.copy(alpha = 0.12f),
     onClick: () -> Unit
 ) {
     Surface(
         shape = CircleShape,
-        color = Color.White.copy(alpha = 0.12f),
+        color = pillBg,
         modifier = Modifier
             .clip(CircleShape)
             .clickable { onClick() }

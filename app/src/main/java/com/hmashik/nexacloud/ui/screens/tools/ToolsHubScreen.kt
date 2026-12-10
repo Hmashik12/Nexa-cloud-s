@@ -1,5 +1,6 @@
 package com.hmashik.nexacloud.ui.screens.tools
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataUsage
@@ -49,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -59,11 +62,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.domain.model.TransferStatus
+import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
-import com.hmashik.nexacloud.ui.theme.NexaObsidian
-import com.hmashik.nexacloud.ui.theme.NexaObsidianContainer
+import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
+import com.hmashik.nexacloud.ui.theme.NexaTelegramBlue
 import com.hmashik.nexacloud.utils.FileUtils
 
 @Composable
@@ -83,10 +88,12 @@ fun ToolsHubScreen(
     onOpenActivityTimeline: () -> Unit = {},
     onOpenCloudReconciliation: () -> Unit = {},
     onOpenAutomationRules: () -> Unit = {},
+    onOpenAppStorageManager: () -> Unit = {},
     viewModel: ToolsHubViewModel = hiltViewModel()
 ) {
     val breakdown by viewModel.deviceBreakdown.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
+    val tokens = LocalAppStyleTokens.current
     val uploadTasks by viewModel.uploadTasks.collectAsStateWithLifecycle()
     val downloadTasks by viewModel.downloadTasks.collectAsStateWithLifecycle()
     val activeTransfersCount = remember(uploadTasks, downloadTasks) {
@@ -145,31 +152,63 @@ fun ToolsHubScreen(
             }
         }
 
-        // Black Storage analyzer hero card with 3D Glass Bevel
+        // Style-Aware Storage Analyzer Hero Card
         item {
+            val isM3 = tokens.style == AppUiStyle.MATERIAL_3
+            val heroShape = RoundedCornerShape((tokens.cardCornerRadius + 4.dp).coerceAtLeast(20.dp))
+            val heroFg = if (isM3) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+            val heroSub = heroFg.copy(alpha = 0.74f)
+            val badgeBg = if (isM3) MaterialTheme.colorScheme.surface.copy(alpha = 0.72f) else Color(0xFF202A3E)
+            val badgeFg = if (isM3) MaterialTheme.colorScheme.onSurface else Color.White
+            val heroBg = when (tokens.style) {
+                AppUiStyle.MATERIAL_3 -> Brush.linearGradient(
+                    listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.secondaryContainer)
+                )
+                AppUiStyle.LIQUID_GLASS -> Brush.linearGradient(
+                    listOf(Color(0xFF15243D).copy(alpha = 0.90f), Color(0xFF0E182B).copy(alpha = 0.94f))
+                )
+                AppUiStyle.NEXA_PREMIUM -> Brush.linearGradient(
+                    listOf(Color(0xFF141B2D), Color(0xFF1A2540))
+                )
+            }
+            val heroBorder = if (isM3) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            } else {
+                BorderStroke(
+                    1.dp,
+                    Brush.linearGradient(
+                        listOf(Color.White.copy(alpha = 0.22f), NexaTelegramBlue.copy(alpha = 0.35f))
+                    )
+                )
+            }
+
             Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = Color(0xFF13161F),
-                shadowElevation = 12.dp,
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                shape = heroShape,
+                color = Color.Transparent,
+                shadowElevation = if (isM3) 2.dp else 12.dp,
+                border = heroBorder,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(heroShape)
                     .clickable { onOpenStorageAnalyzer() }
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(
+                    modifier = Modifier
+                        .background(heroBg)
+                        .padding(20.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
-                                .background(NexaObsidianContainer),
+                                .background(badgeBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DataUsage,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = badgeFg,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -179,25 +218,25 @@ fun ToolsHubScreen(
                                 text = strings.storageAnalyzer,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = heroFg
                             )
                             Text(
                                 text = "See what's using space",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.7f)
+                                color = heroSub
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(NexaObsidianContainer),
+                                .background(badgeBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                                 contentDescription = "Open storage analyzer",
-                                tint = Color.White,
+                                tint = badgeFg,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -214,13 +253,13 @@ fun ToolsHubScreen(
                                 text = FileUtils.formatBytes(breakdown.usedBytes),
                                 fontSize = 24.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = heroFg
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "of ${FileUtils.formatBytes(breakdown.totalBytes)} used",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = heroSub,
                                 modifier = Modifier.padding(bottom = 2.dp)
                             )
                         }
@@ -228,14 +267,14 @@ fun ToolsHubScreen(
                             text = "${breakdown.usedPercent}%",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = heroFg
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     LinearProgressIndicator(
                         progress = { (breakdown.usedPercent / 100f).coerceIn(0f, 1f) },
-                        color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.22f),
+                        color = heroFg,
+                        trackColor = heroFg.copy(alpha = 0.22f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -253,9 +292,8 @@ fun ToolsHubScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                NexaGlassCard(
+                    shape = RoundedCornerShape(tokens.cardCornerRadius),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
@@ -279,6 +317,13 @@ fun ToolsHubScreen(
                             subtitle = "Restore or permanently delete",
                             onClick = onOpenRecycleBin
                         )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        ToolsMenuRow(
+                            icon = Icons.Outlined.CleaningServices,
+                            title = strings.storageManagerLabel,
+                            subtitle = strings.storageManagerSubtitle,
+                            onClick = onOpenAppStorageManager
+                        )
                     }
                 }
             }
@@ -292,9 +337,8 @@ fun ToolsHubScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                NexaGlassCard(
+                    shape = RoundedCornerShape(tokens.cardCornerRadius),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
@@ -359,9 +403,8 @@ fun ToolsHubScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                NexaGlassCard(
+                    shape = RoundedCornerShape(tokens.cardCornerRadius),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
@@ -382,7 +425,7 @@ fun ToolsHubScreen(
                         ToolsMenuRow(
                             icon = Icons.Outlined.CloudSync,
                             title = "Cloud Reconciliation",
-                            subtitle = "Compare local index with Telegram Saved Messages",
+                            subtitle = "Compare local index with Telegram Cloud groups",
                             onClick = onOpenCloudReconciliation
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)

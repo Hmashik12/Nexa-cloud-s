@@ -46,6 +46,11 @@ data class FeedbackAlertDialogState(
     val onConfirm: (() -> Unit)? = null
 )
 
+data class FeedbackSyncDialogState(
+    val stats: com.hmashik.nexacloud.domain.model.CloudSyncStats,
+    val onRetry: (() -> Unit)? = null
+)
+
 @Singleton
 class NexaFeedbackController @Inject constructor() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -58,6 +63,9 @@ class NexaFeedbackController @Inject constructor() {
 
     private val _alertDialog = MutableStateFlow<FeedbackAlertDialogState?>(null)
     val alertDialog: StateFlow<FeedbackAlertDialogState?> = _alertDialog.asStateFlow()
+
+    private val _syncDialog = MutableStateFlow<FeedbackSyncDialogState?>(null)
+    val syncDialog: StateFlow<FeedbackSyncDialogState?> = _syncDialog.asStateFlow()
 
     private var dismissJob: Job? = null
     private var lastToastSignature: String? = null
@@ -187,6 +195,17 @@ class NexaFeedbackController @Inject constructor() {
 
     fun dismissAlertDialog() {
         _alertDialog.value = null
+    }
+
+    fun showSyncSuccessDialog(
+        stats: com.hmashik.nexacloud.domain.model.CloudSyncStats,
+        onRetry: (() -> Unit)? = null
+    ) {
+        _syncDialog.value = FeedbackSyncDialogState(stats = stats, onRetry = onRetry)
+    }
+
+    fun dismissSyncDialog() {
+        _syncDialog.value = null
     }
 
     companion object {

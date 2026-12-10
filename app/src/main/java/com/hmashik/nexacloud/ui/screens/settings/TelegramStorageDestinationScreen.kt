@@ -95,7 +95,7 @@ enum class DestinationFilter(val label: String) {
 data class StorageDestinationUiState(
     val selectedChatId: Long = 0L,
     val selectedTitle: String = UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE,
-    val selectedType: StorageDestinationType = StorageDestinationType.SAVED_MESSAGES,
+    val selectedType: StorageDestinationType = StorageDestinationType.OWN_GROUP,
     val selectedUsername: String? = null,
     val chats: List<StorageDestinationChat> = emptyList(),
     val isLoading: Boolean = false,
@@ -168,10 +168,10 @@ class StorageDestinationViewModel @Inject constructor(
                 StorageDestinationChat(
                     chatId = 0L,
                     title = UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE,
-                    type = StorageDestinationType.SAVED_MESSAGES,
+                    type = StorageDestinationType.OWN_GROUP,
                     isOwnerOrAdmin = true,
                     canSendMessages = true,
-                    isDefaultSavedMessages = true
+                    isDefaultSavedMessages = false
                 )
             )
             return
@@ -199,25 +199,19 @@ class StorageDestinationViewModel @Inject constructor(
         }
         viewModelScope.launch {
             preferencesDataStore.setStorageDestination(
-                chatId = if (chat.isDefaultSavedMessages) 0L else chat.chatId,
+                chatId = chat.chatId,
                 title = chat.title,
                 type = chat.type.name,
                 username = chat.username
             )
-            feedbackController.showSuccessToast(
-                if (chat.isDefaultSavedMessages) {
-                    "Uploads set to Saved Messages (Default)"
-                } else {
-                    "New uploads will save to ${chat.title}"
-                }
-            )
+            feedbackController.showSuccessToast("Root uploads set to ${chat.title}")
         }
     }
 
     fun resetToDefault() {
         viewModelScope.launch {
             preferencesDataStore.resetStorageDestinationToDefault()
-            feedbackController.showRestoreToast("Reset upload destination to Saved Messages")
+            feedbackController.showRestoreToast("Reset to NexaCloud Storage (folder-aware groups)")
         }
     }
 }
@@ -376,7 +370,11 @@ fun TelegramStorageDestinationScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "New uploads save to this chat. Previously uploaded files remain linked to their original Telegram chats.",
+                        text = if (state.selectedChatId == 0L) {
+                            "Folder-aware mode active: each folder uses its own private NexaCloud Telegram group, and root files go to NexaCloud Storage."
+                        } else {
+                            "Root uploads save to this chat. Folders remain mapped to their own NexaCloud groups."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -396,7 +394,7 @@ fun TelegramStorageDestinationScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Reset to Saved Messages (Default)")
+                            Text("Use NexaCloud Storage Groups (Default)")
                         }
                     }
                 }
@@ -508,11 +506,7 @@ fun TelegramStorageDestinationScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(filteredChats, key = { "${it.type.name}_${it.chatId}" }) { chat ->
-                                val isSelected = if (chat.isDefaultSavedMessages) {
-                                    state.selectedChatId == 0L
-                                } else {
-                                    chat.chatId == state.selectedChatId
-                                }
+                                val isSelected = chat.chatId != 0L && chat.chatId == state.selectedChatId
                                 StorageDestinationChatItem(
                                     chat = chat,
                                     isSelected = isSelected,

@@ -207,6 +207,161 @@ class DeviceStorageRepository @Inject constructor(
             (before - after).coerceAtLeast(0L)
         }
 
+    data class AppStorageBreakdown(
+        val tdlibCacheBytes: Long = 0L,
+        val coilCacheBytes: Long = 0L,
+        val tempStagingBytes: Long = 0L,
+        val thumbnailsBytes: Long = 0L,
+        val vaultEncryptedBytes: Long = 0L,
+        val offlineDownloadsBytes: Long = 0L,
+        val databaseBytes: Long = 0L,
+        val otherAppDataBytes: Long = 0L
+    ) {
+        val totalAppDataBytes: Long
+            get() = tdlibCacheBytes +
+                coilCacheBytes +
+                tempStagingBytes +
+                thumbnailsBytes +
+                vaultEncryptedBytes +
+                offlineDownloadsBytes +
+                databaseBytes +
+                otherAppDataBytes
+    }
+
+    suspend fun getDetailedAppStorageBreakdown(): AppStorageBreakdown = withContext(Dispatchers.IO) {
+        val tdlibFilesSize = context.filesDir.listFiles()
+            ?.filter { it.name.startsWith("tdlib") }
+            ?.sumOf { FileUtils.calculateDirectorySize(it) }
+            ?: 0L
+        val tdlibCacheSize = context.cacheDir.listFiles()
+            ?.filter { it.name.startsWith("tdlib") }
+            ?.sumOf { FileUtils.calculateDirectorySize(it) }
+            ?: 0L
+        val tdlibTotal = tdlibFilesSize + tdlibCacheSize
+
+        val coilTotal = FileUtils.calculateDirectorySize(File(context.cacheDir, "coil_image_cache")) +
+            FileUtils.calculateDirectorySize(File(context.cacheDir, "image_cache"))
+
+        val tempDirNames = setOf(
+            "upload_staging",
+            "viewer_temp",
+            "apk_share",
+            "vault_view",
+            "vault_import_stage",
+            "vault_restore_stage",
+            "doc_scan_temp"
+        )
+        val tempTotal = tempDirNames.sumOf { name ->
+            FileUtils.calculateDirectorySize(File(context.cacheDir, name))
+        }
+
+        val thumbsTotal = FileUtils.calculateDirectorySize(File(context.filesDir, "cloud_thumbs")) +
+            FileUtils.calculateDirectorySize(File(context.filesDir, "face_thumbs")) +
+            FileUtils.calculateDirectorySize(File(context.filesDir, "vault_thumbs"))
+
+        val vaultTotal = FileUtils.calculateDirectorySize(File(context.filesDir, "vault_encrypted"))
+        val offlineTotal = FileUtils.calculateDirectorySize(File(context.filesDir, "downloads"))
+
+        val dbFile = context.getDatabasePath("nexacloud.db")
+        val dbWal = File("${dbFile.absolutePath}-wal")
+        val dbShm = File("${dbFile.absolutePath}-shm")
+        val dbTotal = (if (dbFile.exists()) dbFile.length() else 0L) +
+            (if (dbWal.exists()) dbWal.length() else 0L) +
+            (if (dbShm.exists()) dbShm.length() else 0L)
+
+        val knownFilesDirs = setOf("cloud_thumbs", "face_thumbs", "vault_thumbs", "vault_encrypted", "downloads")
+        val knownCacheDirs = tempDirNames + setOf("coil_image_cache", "image_cache")
+        val otherFiles = context.filesDir.listFiles()
+            ?.filter { !it.name.startsWith("tdlib") && it.name !in knownFilesDirs }
+            ?.sumOf { FileUtils.calculateDirectorySize(it) }
+            ?: 0L
+        val otherCache = context.cacheDir.listFiles()
+            ?.filter { !it.name.startsWith("tdlib") && it.name !in knownCacheDirs }
+            ?.sumOf { FileUtils.calculateDirectorySize(it) }
+            ?: 0L
+
+        AppStorageBreakdown(
+            tdlibCacheBytes = tdlibTotal,
+            coilCacheBytes = coilTotal,
+            tempStagingBytes = tempTotal,
+            thumbnailsBytes = thumbsTotal,
+            vaultEncryptedBytes = vaultTotal,
+            offlineDownloadsBytes = offlineTotal,
+            databaseBytes = dbTotal,
+            otherAppDataBytes = otherFiles + otherCache
+        )
+    }
+
+    suspend fun clearCoilAndAppCache(activeUploadStagingPaths: Set<String> = emptySet()): Long =
+        withContext(Dispatchers.IO) {
+            val before = getDetailedAppStorageBreakdown()
+            listOf("coil_image_cache", "image_cache").forEach { name ->
+                File(context.cacheDir, name).takeIf { it.exists() }?.listFiles()?.forEach {
+                    runCatching { it.deleteRecursively() }
+                }
+            }
+            cleanTempStagingFiles(activeUploadStagingPaths)
+            val after = getDetailedAppStorageBreakdown()
+            (before.totalAppDataBytes - after.totalAppDataBytes).coerceAtLeast(0L)
+        }
+
+    suspend fun cleanTempStagingFiles(activeUploadStagingPaths: Set<String> = emptySet()): Long =
+        withContext(Dispatchers.IO) {
+            val before = getDetailedAppStorageBreakdown().tempStagingBytes
+            val stagingDir = File(context.cacheDir, "upload_staging")
+            if (stagingDir.exists()) {
+                stagingDir.listFiles()?.forEach { child ->
+                    val canonical = runCatching { child.canonicalPath }.getOrDefault(child.absolutePath)
+                    if (canonical !in activeUploadStagingPaths) {
+                        runCatching { child.deleteRecursively() }
+                    }
+                }
+            }
+            listOf(
+                "viewer_temp",
+                "apk_share",
+                "vault_view",
+                "vault_import_stage",
+                "vault_restore_stage",
+                "doc_scan_temp"
+            ).forEach { dirName ->
+                File(context.cacheDir, dirName).takeIf { it.exists() }?.listFiles()?.forEach {
+                    runCatching { it.deleteRecursively() }
+                }
+            }
+            val after = getDetailedAppStorageBreakdown().tempStagingBytes
+            (before - after).coerceAtLeast(0L)
+        }
+
+    suspend fun removeUnusedThumbnails(referencedThumbPaths: Set<String>): Long =
+        withContext(Dispatchers.IO) {
+            val cloudThumbsDir = File(context.filesDir, "cloud_thumbs")
+            if (!cloudThumbsDir.exists()) return@withContext 0L
+            var freed = 0L
+            cloudThumbsDir.listFiles()?.forEach { file ->
+                val abs = file.absolutePath
+                if (abs !in referencedThumbPaths) {
+                    val size = file.length()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        freed += size
+                    }
+                }
+            }
+            freed
+        }
+
+    suspend fun performDatabaseMaintenance(database: com.hmashik.nexacloud.data.local.NexaCloudDatabase): Long =
+        withContext(Dispatchers.IO) {
+            val before = getDetailedAppStorageBreakdown().databaseBytes
+            runCatching {
+                val sqlite = database.openHelper.writableDatabase
+                sqlite.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+                sqlite.execSQL("VACUUM")
+            }
+            val after = getDetailedAppStorageBreakdown().databaseBytes
+            (before - after).coerceAtLeast(0L)
+        }
+
     suspend fun listDirectory(
         directory: File,
         showHidden: Boolean = false

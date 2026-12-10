@@ -49,12 +49,13 @@ class NexaCloudPrdFeaturesTest {
     }
 
     @Test
-    fun storageDestinationDefaults_preserveSavedMessages() {
+    fun storageDestinationDefaults_useNexaCloudStorageGroups() {
         val prefs = UserPreferences()
         assertEquals(0L, prefs.storageDestinationChatId)
-        assertEquals("Saved Messages", prefs.storageDestinationTitle)
-        assertEquals(StorageDestinationType.SAVED_MESSAGES.name, prefs.storageDestinationType)
+        assertEquals("NexaCloud Storage", prefs.storageDestinationTitle)
+        assertEquals(StorageDestinationType.OWN_GROUP.name, prefs.storageDestinationType)
         assertNull(prefs.storageDestinationUsername)
+        assertEquals("nexa_premium", prefs.appUiStyle)
 
         assertEquals(
             StorageDestinationType.OWN_CHANNEL,
@@ -71,6 +72,56 @@ class NexaCloudPrdFeaturesTest {
         assertEquals(
             StorageDestinationType.SAVED_MESSAGES,
             StorageDestinationType.fromStored(null)
+        )
+    }
+
+    @Test
+    fun captionMetadataParser_extractsNexaCloudV1AndLegacyFormats() {
+        val v1Caption = """
+            #NEXACLOUD_FILE v1
+            id:file-uuid-123
+            folder:fld_personal_99
+            parent:root
+            name:Vacation.jpg
+            type:image/jpeg
+            size:204800
+            sha256:deadbeef
+            time:1764000000000
+            Folder: Personal
+        """.trimIndent()
+
+        assertTrue(com.hmashik.nexacloud.telegram.download.TelegramDownloadService.isNexaCloudMessageCaption(v1Caption))
+        val meta = com.hmashik.nexacloud.telegram.download.TelegramDownloadService.extractCaptionMetadata(v1Caption)
+        assertEquals("file-uuid-123", meta.fileUuid)
+        assertEquals("fld_personal_99", meta.folderId)
+        assertEquals("root", meta.parentFolderId)
+        assertEquals("Vacation.jpg", meta.fileName)
+        assertEquals("image/jpeg", meta.mimeType)
+        assertEquals("deadbeef", meta.sha256)
+        assertEquals("Personal", meta.folderPath)
+
+        val legacyCaption = "#NexaCloud • report.pdf\nFolder: Work/Q4\nUUID:legacy-1\nSHA-256:cafe"
+        assertTrue(com.hmashik.nexacloud.telegram.download.TelegramDownloadService.isNexaCloudMessageCaption(legacyCaption))
+        val legacyMeta = com.hmashik.nexacloud.telegram.download.TelegramDownloadService.extractCaptionMetadata(legacyCaption)
+        assertEquals("legacy-1", legacyMeta.fileUuid)
+        assertEquals("Work/Q4", legacyMeta.folderPath)
+        assertEquals("cafe", legacyMeta.sha256)
+    }
+
+    @Test
+    fun appUiStyle_resolvesAllThreeThemesWithNexaPremiumDefault() {
+        assertEquals(3, com.hmashik.nexacloud.domain.model.AppUiStyle.entries.size)
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppUiStyle.NEXA_PREMIUM,
+            com.hmashik.nexacloud.domain.model.AppUiStyle.fromId(null)
+        )
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppUiStyle.MATERIAL_3,
+            com.hmashik.nexacloud.domain.model.AppUiStyle.fromId("material_3")
+        )
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppUiStyle.LIQUID_GLASS,
+            com.hmashik.nexacloud.domain.model.AppUiStyle.fromId("liquid_glass")
         )
     }
 
