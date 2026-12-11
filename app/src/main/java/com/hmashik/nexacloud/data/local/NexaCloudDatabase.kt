@@ -21,7 +21,7 @@ import androidx.room.RoomDatabase
         VaultFolderEntity::class,
         VaultItemEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class NexaCloudDatabase : RoomDatabase() {

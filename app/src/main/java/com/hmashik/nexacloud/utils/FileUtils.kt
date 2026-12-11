@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import java.io.File
@@ -23,16 +26,30 @@ data class StagedLocalFile(
     val stagedFile: File
 )
 
+data class DirectUploadSourceInfo(
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val sha256: String,
+    val directFile: File?
+)
+
 object FileUtils {
     private const val STREAM_BUFFER_SIZE = 64 * 1024 // 64 KB streaming chunks
 
     fun queryDisplayName(context: Context, uri: Uri): String {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) {
-                    val name = cursor.getString(idx)
-                    if (!name.isNullOrBlank()) return sanitizeFileName(name)
+        if (uri.scheme == "file") {
+            val fName = uri.path?.let { File(it).name }
+            if (!fName.isNullOrBlank()) return sanitizeFileName(fName)
+        }
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return sanitizeFileName(name)
+                    }
                 }
             }
         }
@@ -41,11 +58,17 @@ object FileUtils {
     }
 
     fun queryFileSize(context: Context, uri: Uri): Long {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (idx >= 0 && !cursor.isNull(idx)) {
-                    return cursor.getLong(idx)
+        if (uri.scheme == "file") {
+            val f = uri.path?.let { File(it) }
+            if (f != null && f.exists()) return f.length()
+        }
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && !cursor.isNull(idx)) {
+                        return cursor.getLong(idx)
+                    }
                 }
             }
         }
@@ -53,10 +76,124 @@ object FileUtils {
     }
 
     fun resolveMimeType(context: Context, uri: Uri, fileName: String): String {
-        val resolved = context.contentResolver.getType(uri)
+        val resolved = runCatching { context.contentResolver.getType(uri) }.getOrNull()
         if (!resolved.isNullOrBlank() && resolved != "application/octet-stream") return resolved
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+    }
+
+    /**
+     * Resolves a Uri (file:// or MediaStore/ExternalStorage content://) to a directly readable
+     * local File path when the app process has read access, avoiding any temporary file copy.
+     */
+    fun resolveDirectReadableFile(context: Context, uri: Uri): File? {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            return File(path).takeIf { it.exists() && it.isFile && it.canRead() && it.length() > 0L }
+        }
+        if (uri.scheme != "content") return null
+
+        // 1. Check DocumentsContract external storage / downloads raw path
+        if (runCatching { DocumentsContract.isDocumentUri(context, uri) }.getOrDefault(false)) {
+            val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (!docId.isNullOrBlank()) {
+                when (uri.authority) {
+                    "com.android.externalstorage.documents" -> {
+                        val split = docId.split(":", limit = 2)
+                        if (split.size == 2 && split[0].equals("primary", ignoreCase = true)) {
+                            @Suppress("DEPRECATION")
+                            val candidate = File(Environment.getExternalStorageDirectory(), split[1])
+                            if (candidate.exists() && candidate.isFile && candidate.canRead() && candidate.length() > 0L) {
+                                return candidate
+                            }
+                        }
+                    }
+                    "com.android.providers.downloads.documents" -> {
+                        if (docId.startsWith("raw:")) {
+                            val candidate = File(docId.removePrefix("raw:"))
+                            if (candidate.exists() && candidate.isFile && candidate.canRead() && candidate.length() > 0L) {
+                                return candidate
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Query MediaStore _data column
+        @Suppress("DEPRECATION")
+        val dataColumn = MediaStore.MediaColumns.DATA
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(dataColumn), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(dataColumn)
+                    if (idx >= 0 && !cursor.isNull(idx)) {
+                        val path = cursor.getString(idx)
+                        if (!path.isNullOrBlank()) {
+                            val candidate = File(path)
+                            if (candidate.exists() && candidate.isFile && candidate.canRead() && candidate.length() > 0L) {
+                                return candidate
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Computes metadata and SHA-256 directly from the source File or ContentResolver stream
+     * using a fixed 64 KB buffer — writing zero temporary bytes to storage.
+     */
+    fun inspectUriForDirectUpload(context: Context, uri: Uri): DirectUploadSourceInfo {
+        val directFile = resolveDirectReadableFile(context, uri)
+        val fileName = if (directFile != null) {
+            sanitizeFileName(directFile.name)
+        } else {
+            queryDisplayName(context, uri)
+        }
+        val mimeType = resolveMimeType(context, uri, fileName)
+
+        if (directFile != null) {
+            val sizeBytes = directFile.length()
+            if (sizeBytes <= 0L) {
+                throw IllegalStateException("Selected file is empty (0 bytes).")
+            }
+            val sha = computeSha256(directFile)
+            return DirectUploadSourceInfo(
+                fileName = fileName,
+                mimeType = mimeType,
+                sizeBytes = sizeBytes,
+                sha256 = sha,
+                directFile = directFile
+            )
+        }
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        var totalBytes = 0L
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Unable to open selected file stream.")
+        input.use { stream ->
+            val buffer = ByteArray(STREAM_BUFFER_SIZE)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
+                totalBytes += read
+            }
+        }
+        if (totalBytes <= 0L) {
+            throw IllegalStateException("Selected file is empty (0 bytes).")
+        }
+        val shaHex = digest.digest().joinToString("") { "%02x".format(it) }
+        return DirectUploadSourceInfo(
+            fileName = fileName,
+            mimeType = mimeType,
+            sizeBytes = totalBytes,
+            sha256 = shaHex,
+            directFile = null
+        )
     }
 
     /**
@@ -71,10 +208,16 @@ object FileUtils {
         return File(taskDir, sanitizeFileName(originalName))
     }
 
+    /**
+     * Deletes a task's staging file/directory ONLY if it actually lives inside cacheDir/upload_staging.
+     * Never deletes original device files.
+     */
     fun cleanupUploadStagingForTask(localTempPath: String?) {
         if (localTempPath.isNullOrBlank()) return
         val file = File(localTempPath)
         val parent = file.parentFile
+        val isStagingFile = parent?.parentFile?.name == "upload_staging" || parent?.name == "upload_staging"
+        if (!isStagingFile) return
         runCatching { file.delete() }
         if (parent != null && parent.parentFile?.name == "upload_staging") {
             runCatching { parent.deleteRecursively() }

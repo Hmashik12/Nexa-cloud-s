@@ -39,6 +39,38 @@ enum class TransferStatus {
     CANCELLED
 }
 
+enum class UploadStage(val label: String) {
+    QUEUED("Queued"),
+    PREPARING("Preparing"),
+    UPLOADING("Uploading"),
+    UPLOAD_COMPLETE("Upload Complete"),
+    SENDING_TELEGRAM_MESSAGE("Sending Telegram Message"),
+    TELEGRAM_CONFIRMED("Telegram Confirmed"),
+    METADATA_SYNCING("Syncing Metadata"),
+    SUCCESS("Success");
+
+    fun hasCompletedByteTransfer(): Boolean = ordinal >= UPLOAD_COMPLETE.ordinal
+
+    companion object {
+        fun fromStored(raw: String?, status: TransferStatus): UploadStage {
+            if (!raw.isNullOrBlank()) {
+                entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }?.let { return it }
+            }
+            return when (status) {
+                TransferStatus.QUEUED, TransferStatus.WAITING_FOR_NETWORK -> QUEUED
+                TransferStatus.RUNNING, TransferStatus.PAUSED -> UPLOADING
+                TransferStatus.COMPLETED -> SUCCESS
+                TransferStatus.FAILED, TransferStatus.CANCELLED -> UPLOADING
+            }
+        }
+
+        fun fromStoredOrNull(raw: String?): UploadStage? {
+            if (raw.isNullOrBlank()) return null
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+        }
+    }
+}
+
 enum class SyncState {
     IDLE,
     SYNCING,
@@ -237,13 +269,39 @@ data class UploadTask(
     val telegramMessageId: Long = 0L,
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val uploadStage: UploadStage = UploadStage.fromStored(null, status),
+    val failedStage: UploadStage? = null,
+    val uploadRequestId: String = "",
+    val tdlibErrorCode: Int? = null,
+    val tdlibErrorMessage: String? = null,
+    val messageSubmissionStarted: Boolean = false,
+    val telegramMessageReturned: Boolean = (telegramChatId != 0L && telegramMessageId != 0L),
+    val metadataSyncSucceeded: Boolean = (status == TransferStatus.COMPLETED)
 ) {
     val progress: Float
         get() = if (totalBytes > 0) (uploadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 
+    val isTelegramConfirmed: Boolean
+        get() = telegramMessageReturned && telegramChatId != 0L && telegramMessageId != 0L
+
+    val isUploadBytesComplete: Boolean
+        get() = when {
+            status == TransferStatus.COMPLETED -> true
+            uploadStage == UploadStage.UPLOAD_COMPLETE ||
+                uploadStage == UploadStage.SENDING_TELEGRAM_MESSAGE ||
+                uploadStage == UploadStage.TELEGRAM_CONFIRMED ||
+                uploadStage == UploadStage.METADATA_SYNCING ||
+                uploadStage == UploadStage.SUCCESS -> true
+            failedStage != null && failedStage.ordinal >= UploadStage.SENDING_TELEGRAM_MESSAGE.ordinal -> true
+            else -> false
+        }
+
+    val isConfirmedSuccess: Boolean
+        get() = status == TransferStatus.COMPLETED && isTelegramConfirmed && uploadStage == UploadStage.SUCCESS
+
     val etaSeconds: Long?
-        get() = if (status == TransferStatus.RUNNING && bytesPerSecond > 0 && totalBytes > uploadedBytes) {
+        get() = if (status == TransferStatus.RUNNING && uploadStage == UploadStage.UPLOADING && bytesPerSecond > 0 && totalBytes > uploadedBytes) {
             (totalBytes - uploadedBytes) / bytesPerSecond
         } else null
 }

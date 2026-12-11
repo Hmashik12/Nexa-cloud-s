@@ -1086,42 +1086,70 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        var customLimitTargetIsUpload by remember { mutableStateOf<Boolean?>(null) }
+                        var customLimitDraft by remember { mutableStateOf("") }
+                        var customLimitError by remember { mutableStateOf<String?>(null) }
+                        val concurrencyPresets = listOf(1, 2, 5, 10, 20, 30)
+
                         Text(
                             text = strings.parallelTransfersLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
+
+                        // Simultaneous Uploads (1..30)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(strings.maxConcurrentUploadsLabel, style = MaterialTheme.typography.bodySmall)
-                            Text(
-                                "${state.preferences.maxConcurrentUploads}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        customLimitDraft = state.preferences.maxConcurrentUploads.toString()
+                                        customLimitError = null
+                                        customLimitTargetIsUpload = true
+                                    }
+                                    .testTag("settings_custom_concurrent_uploads_btn")
+                            ) {
+                                Text(
+                                    text = "${state.preferences.maxConcurrentUploads} / 30 • Custom",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
+                        Slider(
+                            value = state.preferences.maxConcurrentUploads.toFloat(),
+                            onValueChange = { viewModel.setMaxConcurrentUploads(kotlin.math.round(it).toInt().coerceIn(1, 30)) },
+                            valueRange = 1f..30f,
+                            steps = 28,
+                            modifier = Modifier.testTag("settings_concurrent_uploads_slider")
+                        )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            (1..5).forEach { n ->
+                            concurrencyPresets.forEach { n ->
                                 val active = state.preferences.maxConcurrentUploads == n
                                 Surface(
                                     shape = CircleShape,
                                     color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(36.dp)
+                                        .height(34.dp)
                                         .clip(CircleShape)
                                         .clickable { viewModel.setMaxConcurrentUploads(n) }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             text = "$n",
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                         )
@@ -1129,41 +1157,122 @@ fun SettingsScreen(
                                 }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        // Simultaneous Downloads (1..30)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(strings.maxConcurrentDownloadsLabel, style = MaterialTheme.typography.bodySmall)
-                            Text(
-                                "${state.preferences.maxConcurrentDownloads}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        customLimitDraft = state.preferences.maxConcurrentDownloads.toString()
+                                        customLimitError = null
+                                        customLimitTargetIsUpload = false
+                                    }
+                                    .testTag("settings_custom_concurrent_downloads_btn")
+                            ) {
+                                Text(
+                                    text = "${state.preferences.maxConcurrentDownloads} / 30 • Custom",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
+                        Slider(
+                            value = state.preferences.maxConcurrentDownloads.toFloat(),
+                            onValueChange = { viewModel.setMaxConcurrentDownloads(kotlin.math.round(it).toInt().coerceIn(1, 30)) },
+                            valueRange = 1f..30f,
+                            steps = 28,
+                            modifier = Modifier.testTag("settings_concurrent_downloads_slider")
+                        )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            (1..5).forEach { n ->
+                            concurrencyPresets.forEach { n ->
                                 val active = state.preferences.maxConcurrentDownloads == n
                                 Surface(
                                     shape = CircleShape,
                                     color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(36.dp)
+                                        .height(34.dp)
                                         .clip(CircleShape)
                                         .clickable { viewModel.setMaxConcurrentDownloads(n) }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             text = "$n",
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
                             }
+                        }
+
+                        val targetIsUpload = customLimitTargetIsUpload
+                        if (targetIsUpload != null) {
+                            AlertDialog(
+                                onDismissRequest = { customLimitTargetIsUpload = null },
+                                title = {
+                                    Text(
+                                        if (targetIsUpload) "Custom Upload Limit" else "Custom Download Limit",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Enter a concurrent limit between 1 and 30.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        OutlinedTextField(
+                                            value = customLimitDraft,
+                                            onValueChange = { raw ->
+                                                customLimitDraft = raw.filter { it.isDigit() }.take(2)
+                                                customLimitError = null
+                                            },
+                                            label = { Text("Concurrent Limit (1–30)") },
+                                            singleLine = true,
+                                            isError = customLimitError != null,
+                                            supportingText = customLimitError?.let { err -> { Text(err) } },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            val parsed = customLimitDraft.toIntOrNull()
+                                            if (parsed == null || parsed !in 1..30) {
+                                                customLimitError = "Enter a number from 1 to 30"
+                                            } else {
+                                                if (targetIsUpload) viewModel.setMaxConcurrentUploads(parsed)
+                                                else viewModel.setMaxConcurrentDownloads(parsed)
+                                                customLimitTargetIsUpload = null
+                                            }
+                                        }
+                                    ) {
+                                        Text("Apply")
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { customLimitTargetIsUpload = null }) {
+                                        Text("Cancel")
+                                    }
+                                }
+                            )
                         }
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

@@ -134,7 +134,18 @@ class HomeViewModel @Inject constructor(
         if (uris.isEmpty()) return
         viewModelScope.launch {
             feedbackController.showUploadingToast("Preparing ${uris.size} file(s)…", 0)
-            transferRepository.enqueueUploads(uris, CloudFile.ROOT_FOLDER_ID)
+            transferRepository.enqueueUploads(uris, CloudFile.ROOT_FOLDER_ID, skipDuplicatesAgainstCloud = true)
+                .onSuccess { tasks ->
+                    val skipped = (uris.size - tasks.size).coerceAtLeast(0)
+                    when {
+                        tasks.isEmpty() ->
+                            feedbackController.showInfoToast("Already exists in this folder — duplicate upload skipped.")
+                        skipped > 0 ->
+                            feedbackController.showSuccessToast("Queued ${tasks.size} file(s) ($skipped duplicate(s) skipped)")
+                        else ->
+                            feedbackController.showUploadingToast("Uploading ${tasks.size} file(s)…", 0)
+                    }
+                }
                 .onFailure { err ->
                     feedbackController.showErrorToast(err.localizedMessage ?: "Failed to queue upload.")
                 }
@@ -144,12 +155,12 @@ class HomeViewModel @Inject constructor(
     fun uploadFolderTree(treeUri: Uri) {
         viewModelScope.launch {
             feedbackController.showUploadingToast("Scanning folder for upload…", 0)
-            transferRepository.enqueueFolderTreeUpload(treeUri, CloudFile.ROOT_FOLDER_ID)
+            transferRepository.enqueueFolderTreeUpload(treeUri, CloudFile.ROOT_FOLDER_ID, skipExistingCloudFiles = true)
                 .onSuccess { count ->
                     if (count > 0) {
                         feedbackController.showSuccessToast("Queued $count file(s) from folder")
                     } else {
-                        feedbackController.showInfoToast("Selected folder has no files to upload.")
+                        feedbackController.showInfoToast("No new non-duplicate files to upload in selected folder.")
                     }
                 }
                 .onFailure { err ->
@@ -252,7 +263,7 @@ class HomeViewModel @Inject constructor(
             isSyncing.value = true
             feedbackController.showSyncToast("Syncing Telegram Cloud…", 0)
             runCatching {
-                fileRepository.performFolderAwareCloudSync(limitPerChat = 100) { pct, msg ->
+                fileRepository.performFolderAwareCloudSync(limitPerChat = 0) { pct, msg ->
                     feedbackController.showSyncToast(msg, pct)
                 }
             }.onSuccess { stats ->

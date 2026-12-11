@@ -18,15 +18,18 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.local.TransferDao
+import com.hmashik.nexacloud.data.local.UploadTaskEntity
 import com.hmashik.nexacloud.data.local.toDomain
 import com.hmashik.nexacloud.data.local.toEntity
 import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.DownloadTask
 import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.TransferStatus
+import com.hmashik.nexacloud.domain.model.UploadStage
 import com.hmashik.nexacloud.domain.model.UploadTask
 import com.hmashik.nexacloud.telegram.download.TelegramDownloadService
 import com.hmashik.nexacloud.telegram.upload.TelegramUploadService
+import com.hmashik.nexacloud.telegram.upload.TransferDiagnosticsLogger
 import com.hmashik.nexacloud.utils.FileUtils
 import com.hmashik.nexacloud.utils.SafTreeHelper
 import com.hmashik.nexacloud.workers.DownloadWorker
@@ -36,6 +39,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -44,13 +50,20 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+
+class DuplicateFileInFolderException(
+    val fileName: String,
+    val folderId: String
+) : IllegalStateException("\"$fileName\" already exists in this folder.")
 
 @Singleton
 class TransferRepository @Inject constructor(
@@ -61,7 +74,8 @@ class TransferRepository @Inject constructor(
     private val workManager: WorkManager,
     private val connectivityManager: ConnectivityManager,
     private val telegramUploadService: TelegramUploadService,
-    private val telegramDownloadService: TelegramDownloadService
+    private val telegramDownloadService: TelegramDownloadService,
+    private val diagnosticsLogger: TransferDiagnosticsLogger
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dispatchMutex = Mutex()
@@ -82,53 +96,96 @@ class TransferRepository @Inject constructor(
     }
 
     fun observeUploadTasks(): Flow<List<UploadTask>> =
-        transferDao.observeUploadTasks().map { list -> list.map { it.toDomain() } }
+        transferDao.observeUploadTasks().map { list ->
+            sortUploadTasksForDisplay(list.map { it.toDomain() })
+        }
 
     fun observeDownloadTasks(): Flow<List<DownloadTask>> =
-        transferDao.observeDownloadTasks().map { list -> list.map { it.toDomain() } }
+        transferDao.observeDownloadTasks().map { list ->
+            sortDownloadTasksForDisplay(list.map { it.toDomain() })
+        }
 
     fun observeActiveTransferCount(): Flow<Int> = combine(
         observeUploadTasks(),
         observeDownloadTasks()
     ) { uploads, downloads ->
-        uploads.count {
-            it.status == TransferStatus.RUNNING ||
-                it.status == TransferStatus.QUEUED ||
-                it.status == TransferStatus.WAITING_FOR_NETWORK
-        } + downloads.count {
-            it.status == TransferStatus.RUNNING ||
-                it.status == TransferStatus.QUEUED ||
-                it.status == TransferStatus.WAITING_FOR_NETWORK
+        countActiveUploads(uploads) + countActiveDownloads(downloads)
+    }
+
+    private class DuplicateUploadGuard(
+        existingFiles: List<CloudFile>,
+        existingTasks: List<com.hmashik.nexacloud.data.local.UploadTaskEntity>
+    ) {
+        private val shaKeys = mutableSetOf<Triple<String, String, Long>>()
+        private val nameKeys = mutableSetOf<Triple<String, String, Long>>()
+
+        init {
+            for (f in existingFiles) {
+                if (f.telegramMessageId == 0L && !f.uploadStatus.equals("UPLOADED", ignoreCase = true)) {
+                    continue
+                }
+                if (f.sha256.isNotBlank()) {
+                    shaKeys += Triple(f.folderId, f.sha256.lowercase(), f.sizeBytes)
+                }
+                if (f.displayName.isNotBlank()) {
+                    nameKeys += Triple(f.folderId, f.displayName.lowercase(), f.sizeBytes)
+                }
+                if (f.originalName.isNotBlank()) {
+                    nameKeys += Triple(f.folderId, f.originalName.lowercase(), f.sizeBytes)
+                }
+            }
+            for (t in existingTasks) {
+                val active = t.status == TransferStatus.RUNNING.name ||
+                    t.status == TransferStatus.QUEUED.name ||
+                    t.status == TransferStatus.WAITING_FOR_NETWORK.name ||
+                    t.status == TransferStatus.PAUSED.name
+                if (!active) continue
+                if (t.sha256.isNotBlank()) {
+                    shaKeys += Triple(t.folderId, t.sha256.lowercase(), t.totalBytes)
+                }
+                if (t.fileName.isNotBlank()) {
+                    nameKeys += Triple(t.folderId, t.fileName.lowercase(), t.totalBytes)
+                }
+            }
         }
+
+        fun hasNameAndSize(folderId: String, fileName: String, sizeBytes: Long): Boolean {
+            if (fileName.isBlank() || sizeBytes <= 0L) return false
+            return Triple(folderId, fileName.lowercase(), sizeBytes) in nameKeys
+        }
+
+        fun isDuplicate(folderId: String, fileName: String, sha256: String, sizeBytes: Long): Boolean {
+            if (sha256.isNotBlank() && Triple(folderId, sha256.lowercase(), sizeBytes) in shaKeys) {
+                return true
+            }
+            return hasNameAndSize(folderId, fileName, sizeBytes)
+        }
+
+        fun markAccepted(folderId: String, fileName: String, sha256: String, sizeBytes: Long) {
+            if (sha256.isNotBlank()) {
+                shaKeys += Triple(folderId, sha256.lowercase(), sizeBytes)
+            }
+            if (fileName.isNotBlank() && sizeBytes > 0L) {
+                nameKeys += Triple(folderId, fileName.lowercase(), sizeBytes)
+            }
+        }
+    }
+
+    private suspend fun buildDuplicateUploadGuard(): DuplicateUploadGuard {
+        val existingFiles = fileRepository.getNonDeletedFilesOnce()
+        val existingTasks = transferDao.observeUploadTasks().first()
+        return DuplicateUploadGuard(existingFiles, existingTasks)
     }
 
     suspend fun enqueueUploads(
         uris: List<Uri>,
         folderId: String,
-        skipDuplicatesAgainstCloud: Boolean = false
+        skipDuplicatesAgainstCloud: Boolean = true
     ): Result<List<UploadTask>> {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val prefs = preferencesDataStore.preferencesFlow.first()
-                val existingFiles = if (skipDuplicatesAgainstCloud) {
-                    fileRepository.getNonDeletedFilesOnce()
-                } else emptyList()
-                val existingShaAndSize = if (skipDuplicatesAgainstCloud) {
-                    existingFiles
-                        .filter { it.sha256.isNotBlank() && it.telegramMessageId != 0L }
-                        .map { it.folderId to (it.sha256.lowercase() to it.sizeBytes) }
-                        .toSet()
-                } else emptySet()
-                val existingTasksSha = if (skipDuplicatesAgainstCloud) {
-                    transferDao.observeUploadTasks().first()
-                        .filter {
-                            it.status == TransferStatus.RUNNING.name ||
-                                it.status == TransferStatus.QUEUED.name ||
-                                it.status == TransferStatus.WAITING_FOR_NETWORK.name
-                        }
-                        .map { it.folderId to (it.sha256.lowercase() to it.totalBytes) }
-                        .toSet()
-                } else emptySet()
+                val guard = if (skipDuplicatesAgainstCloud) buildDuplicateUploadGuard() else null
 
                 val initialStatus = if (isNetworkSatisfiedForUploads(prefs.wifiOnlyUploads)) {
                     TransferStatus.QUEUED
@@ -136,43 +193,60 @@ class TransferRepository @Inject constructor(
                     TransferStatus.WAITING_FOR_NETWORK
                 }
 
-                val createdTasks = mutableListOf<UploadTask>()
+                val hashSemaphore = Semaphore(4)
                 var lastFailure: Throwable? = null
-                for (uri in uris) {
-                    val taskId = "up_${UUID.randomUUID()}"
-                    val fileUuid = UUID.randomUUID().toString()
-                    val staged = runCatching {
-                        FileUtils.stageUriToTempFile(context, uri, taskId)
-                    }.onFailure { err ->
-                        lastFailure = err
-                    }.getOrNull() ?: continue
+                val candidates = uris.mapIndexed { idx, uri -> idx to uri }
+                val inspected = coroutineScope {
+                    candidates.map { (idx, uri) ->
+                        async {
+                            if (guard != null) {
+                                val quickFile = FileUtils.resolveDirectReadableFile(context, uri)
+                                val quickName = quickFile?.name?.let { FileUtils.sanitizeFileName(it) }
+                                    ?: FileUtils.queryDisplayName(context, uri)
+                                val quickSize = quickFile?.length() ?: FileUtils.queryFileSize(context, uri)
+                                if (quickSize > 0L && guard.hasNameAndSize(folderId, quickName, quickSize)) {
+                                    return@async idx to null
+                                }
+                            }
+                            hashSemaphore.withPermit {
+                                val info = runCatching {
+                                    FileUtils.inspectUriForDirectUpload(context, uri)
+                                }.onFailure { err ->
+                                    synchronized(this@TransferRepository) { lastFailure = err }
+                                }.getOrNull()
+                                idx to (info?.let { uri to it })
+                            }
+                        }
+                    }.awaitAll().sortedBy { it.first }
+                }
 
-                    if (staged.sizeBytes <= 0L || !staged.stagedFile.exists() || staged.stagedFile.length() <= 0L) {
-                        FileUtils.cleanupUploadStagingForTask(staged.stagedFile.absolutePath)
+                val createdTasks = mutableListOf<UploadTask>()
+                for ((_, pair) in inspected) {
+                    val (uri, info) = pair ?: continue
+                    if (info.sizeBytes <= 0L) continue
+                    if (guard != null && guard.isDuplicate(folderId, info.fileName, info.sha256, info.sizeBytes)) {
                         continue
                     }
 
-                    if (skipDuplicatesAgainstCloud) {
-                        val key = folderId to (staged.sha256.lowercase() to staged.sizeBytes)
-                        if (key in existingShaAndSize || key in existingTasksSha) {
-                            FileUtils.cleanupUploadStagingForTask(staged.stagedFile.absolutePath)
-                            continue
-                        }
-                    }
+                    val taskId = "up_${UUID.randomUUID()}"
+                    val fileUuid = UUID.randomUUID().toString()
+                    val directSourceUri = info.directFile?.let { Uri.fromFile(it).toString() } ?: uri.toString()
+
+                    guard?.markAccepted(folderId, info.fileName, info.sha256, info.sizeBytes)
                     createdTasks.add(
                         UploadTask(
                             id = taskId,
                             fileUuid = fileUuid,
-                            fileName = staged.fileName,
-                            mimeType = staged.mimeType,
-                            totalBytes = staged.sizeBytes,
+                            fileName = info.fileName,
+                            mimeType = info.mimeType,
+                            totalBytes = info.sizeBytes,
                             uploadedBytes = 0L,
                             bytesPerSecond = 0L,
                             status = initialStatus,
                             folderId = folderId,
-                            sourceUri = uri.toString(),
-                            localTempPath = staged.stagedFile.absolutePath,
-                            sha256 = staged.sha256
+                            sourceUri = directSourceUri,
+                            localTempPath = "",
+                            sha256 = info.sha256
                         )
                     )
                 }
@@ -182,7 +256,19 @@ class TransferRepository @Inject constructor(
                 for (chunk in createdTasks.chunked(100)) {
                     transferDao.upsertUploadTasks(chunk.map { it.toEntity() })
                 }
-                dispatchPendingTransfers()
+                createdTasks.forEach { task ->
+                    diagnosticsLogger.recordTransition(
+                        taskId = task.id,
+                        fileName = task.fileName,
+                        fromStage = "NONE",
+                        toStage = task.uploadStage.name,
+                        status = task.status.name,
+                        note = "Enqueued upload (${task.totalBytes} bytes)"
+                    )
+                }
+                if (createdTasks.isNotEmpty()) {
+                    dispatchPendingTransfers()
+                }
                 createdTasks.toList()
             }
         }
@@ -194,12 +280,18 @@ class TransferRepository @Inject constructor(
                 require(sourceFile.exists() && sourceFile.isFile && sourceFile.length() > 0L) {
                     "Selected file is missing or empty."
                 }
+                val fileSize = sourceFile.length()
+                val guard = buildDuplicateUploadGuard()
+                if (guard.hasNameAndSize(folderId, sourceFile.name, fileSize)) {
+                    throw DuplicateFileInFolderException(sourceFile.name, folderId)
+                }
+                val sha = FileUtils.computeSha256(sourceFile)
+                if (guard.isDuplicate(folderId, sourceFile.name, sha, fileSize)) {
+                    throw DuplicateFileInFolderException(sourceFile.name, folderId)
+                }
                 val prefs = preferencesDataStore.preferencesFlow.first()
                 val taskId = "up_${UUID.randomUUID()}"
                 val fileUuid = UUID.randomUUID().toString()
-                val stagedFile = FileUtils.createUploadStagingFile(context, taskId, sourceFile.name)
-                FileUtils.copyFileStreaming(sourceFile, stagedFile)
-                val sha = FileUtils.computeSha256(stagedFile)
                 val mime = FileUtils.resolveMimeType(context, Uri.fromFile(sourceFile), sourceFile.name)
                 val initialStatus = if (isNetworkSatisfiedForUploads(prefs.wifiOnlyUploads)) {
                     TransferStatus.QUEUED
@@ -211,16 +303,24 @@ class TransferRepository @Inject constructor(
                     fileUuid = fileUuid,
                     fileName = sourceFile.name,
                     mimeType = mime,
-                    totalBytes = stagedFile.length(),
+                    totalBytes = fileSize,
                     uploadedBytes = 0L,
                     bytesPerSecond = 0L,
                     status = initialStatus,
                     folderId = folderId,
                     sourceUri = Uri.fromFile(sourceFile).toString(),
-                    localTempPath = stagedFile.absolutePath,
+                    localTempPath = "",
                     sha256 = sha
                 )
                 transferDao.upsertUploadTask(task.toEntity())
+                diagnosticsLogger.recordTransition(
+                    taskId = task.id,
+                    fileName = task.fileName,
+                    fromStage = "NONE",
+                    toStage = task.uploadStage.name,
+                    status = task.status.name,
+                    note = "Enqueued local file (${task.totalBytes} bytes)"
+                )
                 dispatchPendingTransfers()
                 task
             }
@@ -230,7 +330,7 @@ class TransferRepository @Inject constructor(
     suspend fun enqueueLocalEntriesUpload(
         entries: List<File>,
         targetParentFolderId: String,
-        skipDuplicatesAgainstCloud: Boolean = false
+        skipDuplicatesAgainstCloud: Boolean = true
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             if (entries.isEmpty()) return@runCatching 0
@@ -240,27 +340,17 @@ class TransferRepository @Inject constructor(
             } else {
                 TransferStatus.WAITING_FOR_NETWORK
             }
-            val existingCloud = if (skipDuplicatesAgainstCloud) {
-                fileRepository.getNonDeletedFilesOnce()
-            } else emptyList()
-            val existingShaAndSize = if (skipDuplicatesAgainstCloud) {
-                existingCloud
-                    .filter { it.sha256.isNotBlank() && it.telegramMessageId != 0L }
-                    .map { it.folderId to (it.sha256.lowercase() to it.sizeBytes) }
-                    .toSet()
-            } else emptySet()
-            val existingTasksSha = if (skipDuplicatesAgainstCloud) {
-                transferDao.observeUploadTasks().first()
-                    .filter {
-                        it.status == TransferStatus.RUNNING.name ||
-                            it.status == TransferStatus.QUEUED.name ||
-                            it.status == TransferStatus.WAITING_FOR_NETWORK.name
-                    }
-                    .map { it.folderId to (it.sha256.lowercase() to it.totalBytes) }
-                    .toSet()
-            } else emptySet()
+            val guard = if (skipDuplicatesAgainstCloud) buildDuplicateUploadGuard() else null
+            val pendingEntries = mutableListOf<Pair<File, String>>()
 
-            val createdTasks = mutableListOf<UploadTask>()
+            fun collectDirectCandidate(file: File, destFolderId: String) {
+                val fileSize = file.length()
+                if (!file.exists() || !file.isFile || !file.canRead() || fileSize <= 0L) return
+                if (guard != null && guard.hasNameAndSize(destFolderId, file.name, fileSize)) {
+                    return
+                }
+                pendingEntries += file to destFolderId
+            }
 
             suspend fun enqueueDirRecursive(dir: File, parentFolderId: String) {
                 if (!dir.exists() || !dir.isDirectory) return
@@ -271,39 +361,7 @@ class TransferRepository @Inject constructor(
                     if (child.isDirectory) {
                         enqueueDirRecursive(child, cloudSub.id)
                     } else if (child.isFile && child.length() > 0L) {
-                        runCatching {
-                            val taskId = "up_${UUID.randomUUID()}"
-                            val fileUuid = UUID.randomUUID().toString()
-                            val stagedFile = FileUtils.createUploadStagingFile(context, taskId, child.name)
-                            FileUtils.copyFileStreaming(child, stagedFile)
-                            if (!stagedFile.exists() || stagedFile.length() <= 0L) {
-                                FileUtils.cleanupUploadStagingForTask(stagedFile.absolutePath)
-                                return@runCatching
-                            }
-                            val sha = FileUtils.computeSha256(stagedFile)
-                            if (skipDuplicatesAgainstCloud) {
-                                val key = cloudSub.id to (sha.lowercase() to stagedFile.length())
-                                if (key in existingShaAndSize || key in existingTasksSha) {
-                                    FileUtils.cleanupUploadStagingForTask(stagedFile.absolutePath)
-                                    return@runCatching
-                                }
-                            }
-                            val mime = FileUtils.resolveMimeType(context, Uri.fromFile(child), child.name)
-                            createdTasks += UploadTask(
-                                id = taskId,
-                                fileUuid = fileUuid,
-                                fileName = child.name,
-                                mimeType = mime,
-                                totalBytes = stagedFile.length(),
-                                uploadedBytes = 0L,
-                                bytesPerSecond = 0L,
-                                status = initialStatus,
-                                folderId = cloudSub.id,
-                                sourceUri = Uri.fromFile(child).toString(),
-                                localTempPath = stagedFile.absolutePath,
-                                sha256 = sha
-                            )
-                        }
+                        runCatching { collectDirectCandidate(child, cloudSub.id) }
                     }
                 }
             }
@@ -313,44 +371,61 @@ class TransferRepository @Inject constructor(
                 if (entry.isDirectory) {
                     enqueueDirRecursive(entry, targetParentFolderId)
                 } else if (entry.isFile && entry.length() > 0L) {
-                    runCatching {
-                        val taskId = "up_${UUID.randomUUID()}"
-                        val fileUuid = UUID.randomUUID().toString()
-                        val stagedFile = FileUtils.createUploadStagingFile(context, taskId, entry.name)
-                        FileUtils.copyFileStreaming(entry, stagedFile)
-                        if (!stagedFile.exists() || stagedFile.length() <= 0L) {
-                            FileUtils.cleanupUploadStagingForTask(stagedFile.absolutePath)
-                            return@runCatching
-                        }
-                        val sha = FileUtils.computeSha256(stagedFile)
-                        if (skipDuplicatesAgainstCloud) {
-                            val key = targetParentFolderId to (sha.lowercase() to stagedFile.length())
-                            if (key in existingShaAndSize || key in existingTasksSha) {
-                                FileUtils.cleanupUploadStagingForTask(stagedFile.absolutePath)
-                                return@runCatching
-                            }
-                        }
-                        val mime = FileUtils.resolveMimeType(context, Uri.fromFile(entry), entry.name)
-                        createdTasks += UploadTask(
-                            id = taskId,
-                            fileUuid = fileUuid,
-                            fileName = entry.name,
-                            mimeType = mime,
-                            totalBytes = stagedFile.length(),
-                            uploadedBytes = 0L,
-                            bytesPerSecond = 0L,
-                            status = initialStatus,
-                            folderId = targetParentFolderId,
-                            sourceUri = Uri.fromFile(entry).toString(),
-                            localTempPath = stagedFile.absolutePath,
-                            sha256 = sha
-                        )
-                    }
+                    runCatching { collectDirectCandidate(entry, targetParentFolderId) }
                 }
+            }
+
+            val hashSemaphore = Semaphore(4)
+            val hashedEntries = coroutineScope {
+                pendingEntries.mapIndexed { idx, (file, destFolderId) ->
+                    async {
+                        hashSemaphore.withPermit {
+                            val sha = runCatching { FileUtils.computeSha256(file) }.getOrNull()
+                            Triple(idx, Triple(file, destFolderId, file.length()), sha)
+                        }
+                    }
+                }.awaitAll().sortedBy { it.first }
+            }
+
+            val createdTasks = mutableListOf<UploadTask>()
+            for ((_, meta, sha) in hashedEntries) {
+                if (sha == null) continue
+                val (file, destFolderId, fileSize) = meta
+                if (guard != null && guard.isDuplicate(destFolderId, file.name, sha, fileSize)) {
+                    continue
+                }
+                guard?.markAccepted(destFolderId, file.name, sha, fileSize)
+                val taskId = "up_${UUID.randomUUID()}"
+                val fileUuid = UUID.randomUUID().toString()
+                val mime = FileUtils.resolveMimeType(context, Uri.fromFile(file), file.name)
+                createdTasks += UploadTask(
+                    id = taskId,
+                    fileUuid = fileUuid,
+                    fileName = file.name,
+                    mimeType = mime,
+                    totalBytes = fileSize,
+                    uploadedBytes = 0L,
+                    bytesPerSecond = 0L,
+                    status = initialStatus,
+                    folderId = destFolderId,
+                    sourceUri = Uri.fromFile(file).toString(),
+                    localTempPath = "",
+                    sha256 = sha
+                )
             }
 
             for (chunk in createdTasks.chunked(100)) {
                 transferDao.upsertUploadTasks(chunk.map { it.toEntity() })
+            }
+            createdTasks.forEach { task ->
+                diagnosticsLogger.recordTransition(
+                    taskId = task.id,
+                    fileName = task.fileName,
+                    fromStage = "NONE",
+                    toStage = task.uploadStage.name,
+                    status = task.status.name,
+                    note = "Enqueued folder/batch entry (${task.totalBytes} bytes)"
+                )
             }
             if (createdTasks.isNotEmpty()) {
                 dispatchPendingTransfers()
@@ -363,7 +438,7 @@ class TransferRepository @Inject constructor(
         rootFolderName: String,
         entries: List<Pair<String, Uri>>,
         targetParentFolderId: String,
-        skipDuplicatesAgainstCloud: Boolean = false
+        skipDuplicatesAgainstCloud: Boolean = true
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             if (entries.isEmpty()) return@runCatching 0
@@ -394,7 +469,7 @@ class TransferRepository @Inject constructor(
     suspend fun enqueueFolderTreeUpload(
         treeUri: Uri,
         targetParentFolderId: String,
-        skipExistingCloudFiles: Boolean = false
+        skipExistingCloudFiles: Boolean = true
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val folderName = SafTreeHelper.getTreeDisplayName(context, treeUri)
@@ -411,25 +486,27 @@ class TransferRepository @Inject constructor(
 
             val existingNameSizeSignatures = if (skipExistingCloudFiles) {
                 existingCloud
+                    .filter { it.telegramMessageId != 0L || it.uploadStatus.equals("UPLOADED", ignoreCase = true) }
                     .flatMap { f ->
                         listOf(
                             Triple(f.folderId, f.displayName.lowercase(), f.sizeBytes),
                             Triple(f.folderId, f.originalName.lowercase(), f.sizeBytes)
                         )
                     }
-                    .toSet()
-            } else emptySet()
+                    .toMutableSet()
+            } else mutableSetOf()
 
             val existingActiveQueueSignatures = if (skipExistingCloudFiles) {
                 transferDao.observeUploadTasks().first()
                     .filter {
                         it.status == TransferStatus.RUNNING.name ||
                             it.status == TransferStatus.QUEUED.name ||
-                            it.status == TransferStatus.WAITING_FOR_NETWORK.name
+                            it.status == TransferStatus.WAITING_FOR_NETWORK.name ||
+                            it.status == TransferStatus.PAUSED.name
                     }
                     .map { Triple(it.folderId, it.fileName.lowercase(), it.totalBytes) }
-                    .toSet()
-            } else emptySet()
+                    .toMutableSet()
+            } else mutableSetOf()
 
             suspend fun resolveFolderId(parts: List<String>): String {
                 folderCache[parts]?.let { return it }
@@ -457,6 +534,9 @@ class TransferRepository @Inject constructor(
                 if (skipExistingCloudFiles && (sig in existingNameSizeSignatures || sig in existingActiveQueueSignatures)) {
                     continue
                 }
+                if (skipExistingCloudFiles) {
+                    existingActiveQueueSignatures += sig
+                }
                 grouped.getOrPut(destFolderId) { mutableListOf() }.add(entry.uri)
             }
 
@@ -480,6 +560,7 @@ class TransferRepository @Inject constructor(
             existing.status == TransferStatus.QUEUED.name ||
             existing.status == TransferStatus.WAITING_FOR_NETWORK.name
         ) {
+            val existingStage = UploadStage.fromStoredOrNull(existing.uploadStage)
             transferDao.upsertUploadTask(
                 existing.copy(
                     status = TransferStatus.PAUSED.name,
@@ -487,6 +568,24 @@ class TransferRepository @Inject constructor(
                     updatedAt = System.currentTimeMillis()
                 )
             )
+            diagnosticsLogger.recordTransition(
+                taskId = taskId,
+                fileName = existing.fileName,
+                requestId = existing.uploadRequestId,
+                fromStage = existingStage?.name ?: existing.uploadStage,
+                toStage = "PAUSED",
+                status = TransferStatus.PAUSED.name,
+                telegramFileId = existing.telegramFileId,
+                telegramChatId = existing.telegramChatId,
+                telegramMessageId = existing.telegramMessageId,
+                note = "Paused by user"
+            )
+            if (existing.telegramFileId > 0 &&
+                existing.telegramMessageId == 0L &&
+                existingStage?.hasCompletedByteTransfer() != true
+            ) {
+                telegramUploadService.cancelPreliminaryUpload(existing.telegramFileId)
+            }
             workManager.cancelUniqueWork(uploadWorkName(taskId))
             dispatchPendingTransfers()
         }
@@ -505,12 +604,19 @@ class TransferRepository @Inject constructor(
             } else {
                 TransferStatus.WAITING_FOR_NETWORK
             }
-            transferDao.upsertUploadTask(
-                existing.copy(
-                    status = nextStatus.name,
-                    errorMessage = null,
-                    updatedAt = System.currentTimeMillis()
-                )
+            val prepared = prepareTaskForRetry(existing, nextStatus)
+            transferDao.upsertUploadTask(prepared)
+            diagnosticsLogger.recordTransition(
+                taskId = taskId,
+                fileName = existing.fileName,
+                requestId = existing.uploadRequestId,
+                fromStage = existing.uploadStage,
+                toStage = prepared.uploadStage,
+                status = prepared.status,
+                telegramFileId = prepared.telegramFileId,
+                telegramChatId = prepared.telegramChatId,
+                telegramMessageId = prepared.telegramMessageId,
+                note = "Resumed by user (from ${existing.status})"
             )
             dispatchPendingTransfers()
         }
@@ -519,6 +625,14 @@ class TransferRepository @Inject constructor(
     suspend fun pauseUploadsByCategory(category: FileCategory?): Int = withContext(Dispatchers.IO) {
         if (category == null) {
             workManager.cancelAllWorkByTag(TAG_UPLOAD_WORK)
+            val active = transferDao.observeUploadTasks().first()
+            active.filter {
+                val stage = UploadStage.fromStoredOrNull(it.uploadStage)
+                it.status == TransferStatus.RUNNING.name &&
+                    it.telegramFileId > 0 &&
+                    it.telegramMessageId == 0L &&
+                    stage?.hasCompletedByteTransfer() != true
+            }.forEach { telegramUploadService.cancelPreliminaryUpload(it.telegramFileId) }
             return@withContext transferDao.pauseAllActiveUploads()
         }
         val current = transferDao.observeUploadTasks().first()
@@ -533,7 +647,16 @@ class TransferRepository @Inject constructor(
             transferDao.pauseUploadsByIds(chunk)
         }
         matching.filter { it.status == TransferStatus.RUNNING.name || it.status == TransferStatus.QUEUED.name }
-            .forEach { workManager.cancelUniqueWork(uploadWorkName(it.id)) }
+            .forEach { task ->
+                val stage = UploadStage.fromStoredOrNull(task.uploadStage)
+                if (task.telegramFileId > 0 &&
+                    task.telegramMessageId == 0L &&
+                    stage?.hasCompletedByteTransfer() != true
+                ) {
+                    telegramUploadService.cancelPreliminaryUpload(task.telegramFileId)
+                }
+                workManager.cancelUniqueWork(uploadWorkName(task.id))
+            }
         dispatchPendingTransfers()
         matching.size
     }
@@ -571,12 +694,20 @@ class TransferRepository @Inject constructor(
         } else {
             TransferStatus.WAITING_FOR_NETWORK
         }
-        val reset = existing.copy(
-            status = nextStatus.name,
-            errorMessage = null,
-            updatedAt = System.currentTimeMillis()
+        val prepared = prepareTaskForRetry(existing, nextStatus)
+        transferDao.upsertUploadTask(prepared)
+        diagnosticsLogger.recordTransition(
+            taskId = taskId,
+            fileName = existing.fileName,
+            requestId = existing.uploadRequestId,
+            fromStage = existing.failedStage ?: existing.uploadStage,
+            toStage = prepared.uploadStage,
+            status = prepared.status,
+            telegramFileId = prepared.telegramFileId,
+            telegramChatId = prepared.telegramChatId,
+            telegramMessageId = prepared.telegramMessageId,
+            note = "Retry scheduled safely (from ${existing.status})"
         )
-        transferDao.upsertUploadTask(reset)
         dispatchPendingTransfers()
     }
 
@@ -590,10 +721,24 @@ class TransferRepository @Inject constructor(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-            if (existing.telegramChatId != 0L && existing.telegramMessageId != 0L &&
-                existing.status != TransferStatus.COMPLETED.name
-            ) {
-                telegramUploadService.cancelPendingUpload(existing.telegramChatId, existing.telegramMessageId)
+            diagnosticsLogger.recordTransition(
+                taskId = taskId,
+                fileName = existing.fileName,
+                requestId = existing.uploadRequestId,
+                fromStage = existing.uploadStage,
+                toStage = "CANCELLED",
+                status = TransferStatus.CANCELLED.name,
+                telegramFileId = existing.telegramFileId,
+                telegramChatId = existing.telegramChatId,
+                telegramMessageId = existing.telegramMessageId,
+                note = "Cancelled by user"
+            )
+            if (existing.status != TransferStatus.COMPLETED.name) {
+                telegramUploadService.cancelPendingUpload(
+                    chatId = existing.telegramChatId,
+                    messageId = existing.telegramMessageId,
+                    fileId = existing.telegramFileId
+                )
             }
             FileUtils.cleanupUploadStagingForTask(existing.localTempPath)
         }
@@ -843,6 +988,7 @@ class TransferRepository @Inject constructor(
                 val refreshedUploads = if (waiting.isEmpty()) allUploads else transferDao.observeUploadTasks().first()
                 val uploadStatusById = refreshedUploads.associate { it.id to it.status }
                 val workInfos = runCatching { workManager.getWorkInfosByTag(TAG_UPLOAD_WORK).get() }.getOrDefault(emptyList())
+                val activeTaggedUploadIds = mutableSetOf<String>()
                 var activeWorkCount = 0
                 for (info in workInfos) {
                     if (info.state != WorkInfo.State.RUNNING && info.state != WorkInfo.State.ENQUEUED) continue
@@ -858,16 +1004,42 @@ class TransferRepository @Inject constructor(
                         workManager.cancelWorkById(info.id)
                         continue
                     }
+                    if (taggedTaskId != null) activeTaggedUploadIds += taggedTaskId
                     activeWorkCount++
                 }
-                val runningDbCount = refreshedUploads.count {
+                // Recover orphaned RUNNING rows that have no active WorkManager worker
+                val staleCutoffMs = System.currentTimeMillis() - 45_000L
+                val orphanedRunningUploads = refreshedUploads.filter {
+                    it.status == TransferStatus.RUNNING.name &&
+                        it.id != excludingUploadId &&
+                        it.id !in activeTaggedUploadIds &&
+                        it.updatedAt < staleCutoffMs
+                }
+                if (orphanedRunningUploads.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    transferDao.upsertUploadTasks(
+                        orphanedRunningUploads.map {
+                            it.copy(status = TransferStatus.QUEUED.name, bytesPerSecond = 0L, updatedAt = now)
+                        }
+                    )
+                }
+                val effectiveUploads = if (orphanedRunningUploads.isEmpty()) {
+                    refreshedUploads
+                } else {
+                    transferDao.observeUploadTasks().first()
+                }
+                val runningDbCount = effectiveUploads.count {
                     it.status == TransferStatus.RUNNING.name && it.id != excludingUploadId
                 }
                 val inFlightCount = maxOf(activeWorkCount, runningDbCount)
                 val availableUploadSlots = (maxUploads - inFlightCount).coerceAtLeast(0)
                 if (availableUploadSlots > 0) {
-                    val toStart = refreshedUploads
-                        .filter { it.status == TransferStatus.QUEUED.name && it.id != excludingUploadId }
+                    val toStart = effectiveUploads
+                        .filter {
+                            it.status == TransferStatus.QUEUED.name &&
+                                it.id != excludingUploadId &&
+                                it.id !in activeTaggedUploadIds
+                        }
                         .sortedBy { it.createdAt }
                         .take(availableUploadSlots)
                     for (task in toStart) {
@@ -913,6 +1085,7 @@ class TransferRepository @Inject constructor(
                 val refreshedDownloads = if (waiting.isEmpty()) allDownloads else transferDao.observeDownloadTasks().first()
                 val downloadStatusById = refreshedDownloads.associate { it.id to it.status }
                 val workInfos = runCatching { workManager.getWorkInfosByTag(TAG_DOWNLOAD_WORK).get() }.getOrDefault(emptyList())
+                val activeTaggedDownloadIds = mutableSetOf<String>()
                 var activeWorkCount = 0
                 for (info in workInfos) {
                     if (info.state != WorkInfo.State.RUNNING && info.state != WorkInfo.State.ENQUEUED) continue
@@ -928,16 +1101,41 @@ class TransferRepository @Inject constructor(
                         workManager.cancelWorkById(info.id)
                         continue
                     }
+                    if (taggedTaskId != null) activeTaggedDownloadIds += taggedTaskId
                     activeWorkCount++
                 }
-                val runningDbCount = refreshedDownloads.count {
+                val staleCutoffMs = System.currentTimeMillis() - 10_000L
+                val orphanedRunningDownloads = refreshedDownloads.filter {
+                    it.status == TransferStatus.RUNNING.name &&
+                        it.id != excludingDownloadId &&
+                        it.id !in activeTaggedDownloadIds &&
+                        it.updatedAt < staleCutoffMs
+                }
+                if (orphanedRunningDownloads.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    transferDao.upsertDownloadTasks(
+                        orphanedRunningDownloads.map {
+                            it.copy(status = TransferStatus.QUEUED.name, bytesPerSecond = 0L, updatedAt = now)
+                        }
+                    )
+                }
+                val effectiveDownloads = if (orphanedRunningDownloads.isEmpty()) {
+                    refreshedDownloads
+                } else {
+                    transferDao.observeDownloadTasks().first()
+                }
+                val runningDbCount = effectiveDownloads.count {
                     it.status == TransferStatus.RUNNING.name && it.id != excludingDownloadId
                 }
                 val inFlightCount = maxOf(activeWorkCount, runningDbCount)
                 val availableDownloadSlots = (maxDownloads - inFlightCount).coerceAtLeast(0)
                 if (availableDownloadSlots > 0) {
-                    val toStart = refreshedDownloads
-                        .filter { it.status == TransferStatus.QUEUED.name && it.id != excludingDownloadId }
+                    val toStart = effectiveDownloads
+                        .filter {
+                            it.status == TransferStatus.QUEUED.name &&
+                                it.id != excludingDownloadId &&
+                                it.id !in activeTaggedDownloadIds
+                        }
                         .sortedBy { it.createdAt }
                         .take(availableDownloadSlots)
                     for (task in toStart) {
@@ -1022,7 +1220,7 @@ class TransferRepository @Inject constructor(
             .addTag("task:$taskId")
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
             .build()
-        workManager.enqueueUniqueWork(uploadWorkName(taskId), ExistingWorkPolicy.KEEP, request)
+        workManager.enqueueUniqueWork(uploadWorkName(taskId), ExistingWorkPolicy.REPLACE, request)
     }
 
     private fun enqueueDownloadWork(taskId: String) {
@@ -1035,7 +1233,7 @@ class TransferRepository @Inject constructor(
             .addTag("task:$taskId")
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
             .build()
-        workManager.enqueueUniqueWork(downloadWorkName(taskId), ExistingWorkPolicy.KEEP, request)
+        workManager.enqueueUniqueWork(downloadWorkName(taskId), ExistingWorkPolicy.REPLACE, request)
     }
 
     suspend fun getActiveUploadStagingPaths(): Set<String> = withContext(Dispatchers.IO) {
@@ -1102,5 +1300,127 @@ class TransferRepository @Inject constructor(
         private const val FOLDER_SYNC_ONCE_WORK = "nexacloud_folder_sync_once"
         private const val TAG_UPLOAD_WORK = "nexacloud_upload"
         private const val TAG_DOWNLOAD_WORK = "nexacloud_download"
+
+        const val FOLDER_SYNC_PERIODIC_WORK_PUBLIC = FOLDER_SYNC_PERIODIC_WORK
+        const val FOLDER_SYNC_ONCE_WORK_PUBLIC = FOLDER_SYNC_ONCE_WORK
+        const val TAG_UPLOAD_WORK_PUBLIC = TAG_UPLOAD_WORK
+        const val TAG_DOWNLOAD_WORK_PUBLIC = TAG_DOWNLOAD_WORK
+
+        fun isActiveTransferStatus(status: TransferStatus): Boolean =
+            status == TransferStatus.RUNNING ||
+                status == TransferStatus.QUEUED ||
+                status == TransferStatus.WAITING_FOR_NETWORK
+
+        fun countActiveUploads(tasks: List<UploadTask>): Int =
+            tasks.count { isActiveTransferStatus(it.status) }
+
+        fun countActiveDownloads(tasks: List<DownloadTask>): Int =
+            tasks.count { isActiveTransferStatus(it.status) }
+
+        /**
+         * Prepares a task safely for retry/resume according to the stage reached:
+         * - Already confirmed on Telegram (chatId + messageId present): preserve references and only retry metadata sync.
+         * - Bytes completed (UPLOAD_COMPLETE / SENDING_TELEGRAM_MESSAGE): keep fileId & submission flag for duplicate-safe confirmation.
+         * - Failed earlier (QUEUED / PREPARING / UPLOADING): discard invalid fileId so TDLib starts cleanly without reusing broken handles.
+         */
+        fun prepareTaskForRetry(
+            existing: UploadTaskEntity,
+            nextStatus: TransferStatus,
+            now: Long = System.currentTimeMillis()
+        ): UploadTaskEntity {
+            val currentStage = UploadStage.fromStoredOrNull(existing.uploadStage)
+            val failedStage = UploadStage.fromStoredOrNull(existing.failedStage)
+            val confirmedOnTelegram = existing.telegramChatId != 0L &&
+                existing.telegramMessageId != 0L &&
+                (existing.telegramMessageReturned ||
+                    currentStage == UploadStage.TELEGRAM_CONFIRMED ||
+                    currentStage == UploadStage.METADATA_SYNCING ||
+                    currentStage == UploadStage.SUCCESS)
+
+            if (confirmedOnTelegram) {
+                return existing.copy(
+                    status = TransferStatus.QUEUED.name,
+                    bytesPerSecond = 0L,
+                    uploadedBytes = existing.totalBytes,
+                    uploadStage = UploadStage.TELEGRAM_CONFIRMED.name,
+                    failedStage = null,
+                    tdlibErrorCode = null,
+                    tdlibErrorMessage = null,
+                    errorMessage = null,
+                    updatedAt = now
+                )
+            }
+
+            val bytesCompleted = currentStage?.hasCompletedByteTransfer() == true ||
+                failedStage == UploadStage.UPLOAD_COMPLETE ||
+                failedStage == UploadStage.SENDING_TELEGRAM_MESSAGE
+
+            if (bytesCompleted && existing.telegramFileId > 0) {
+                return existing.copy(
+                    status = nextStatus.name,
+                    bytesPerSecond = 0L,
+                    uploadedBytes = existing.totalBytes,
+                    uploadStage = UploadStage.UPLOAD_COMPLETE.name,
+                    failedStage = null,
+                    tdlibErrorCode = null,
+                    tdlibErrorMessage = null,
+                    errorMessage = null,
+                    updatedAt = now
+                )
+            }
+
+            return existing.copy(
+                status = nextStatus.name,
+                bytesPerSecond = 0L,
+                uploadedBytes = 0L,
+                telegramFileId = 0,
+                telegramRemoteFileId = "",
+                uploadStage = UploadStage.QUEUED.name,
+                failedStage = null,
+                tdlibErrorCode = null,
+                tdlibErrorMessage = null,
+                messageSubmissionStarted = false,
+                telegramMessageReturned = false,
+                metadataSyncSucceeded = false,
+                errorMessage = null,
+                updatedAt = now
+            )
+        }
+
+        fun statusSortRank(status: TransferStatus): Int = when (status) {
+            TransferStatus.RUNNING -> 0
+            TransferStatus.QUEUED -> 1
+            TransferStatus.WAITING_FOR_NETWORK -> 2
+            TransferStatus.PAUSED -> 3
+            TransferStatus.FAILED -> 4
+            TransferStatus.CANCELLED -> 5
+            TransferStatus.COMPLETED -> 6
+        }
+
+        fun sortUploadTasksForDisplay(tasks: List<UploadTask>): List<UploadTask> =
+            tasks.sortedWith { a, b ->
+                val rankCmp = statusSortRank(a.status).compareTo(statusSortRank(b.status))
+                if (rankCmp != 0) return@sortedWith rankCmp
+                if (a.status == TransferStatus.RUNNING) {
+                    val createdCmp = a.createdAt.compareTo(b.createdAt)
+                    if (createdCmp != 0) createdCmp else a.id.compareTo(b.id)
+                } else {
+                    val updatedCmp = b.updatedAt.compareTo(a.updatedAt)
+                    if (updatedCmp != 0) updatedCmp else b.createdAt.compareTo(a.createdAt)
+                }
+            }
+
+        fun sortDownloadTasksForDisplay(tasks: List<DownloadTask>): List<DownloadTask> =
+            tasks.sortedWith { a, b ->
+                val rankCmp = statusSortRank(a.status).compareTo(statusSortRank(b.status))
+                if (rankCmp != 0) return@sortedWith rankCmp
+                if (a.status == TransferStatus.RUNNING) {
+                    val createdCmp = a.createdAt.compareTo(b.createdAt)
+                    if (createdCmp != 0) createdCmp else a.id.compareTo(b.id)
+                } else {
+                    val updatedCmp = b.updatedAt.compareTo(a.updatedAt)
+                    if (updatedCmp != 0) updatedCmp else b.createdAt.compareTo(a.createdAt)
+                }
+            }
     }
 }

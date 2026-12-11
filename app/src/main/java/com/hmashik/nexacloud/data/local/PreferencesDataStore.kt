@@ -77,6 +77,7 @@ class PreferencesDataStore @Inject constructor(
         val APP_ICON_PACK_ID = stringPreferencesKey("app_icon_pack_id")
         val VAULT_AUTO_LOCK_SECONDS = longPreferencesKey("vault_auto_lock_seconds")
         val VAULT_BIOMETRIC_ENABLED = booleanPreferencesKey("vault_biometric_enabled")
+        val CATALOG_OWNER_ACCOUNT_ID = longPreferencesKey("catalog_owner_account_id")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.nexaDataStore.data.map { prefs ->
@@ -390,5 +391,89 @@ class PreferencesDataStore @Inject constructor(
             it[Keys.VAULT_BIOMETRIC_ENABLED] = enabled
         }
     }
+
+    suspend fun getCatalogOwnerAccountId(): Long {
+        return context.nexaDataStore.data.first()[Keys.CATALOG_OWNER_ACCOUNT_ID] ?: 0L
+    }
+
+    suspend fun setCatalogOwnerAccountId(accountId: Long) {
+        context.nexaDataStore.edit {
+            it[Keys.CATALOG_OWNER_ACCOUNT_ID] = accountId
+        }
+    }
+
+    suspend fun getAccountScopedSyncSnapshot(): AccountScopedPrefsSnapshot {
+        val data = context.nexaDataStore.data.first()
+        return AccountScopedPrefsSnapshot(
+            storageDestinationChatId = data[Keys.STORAGE_DEST_CHAT_ID] ?: 0L,
+            storageDestinationTitle = data[Keys.STORAGE_DEST_TITLE]?.takeIf { it.isNotBlank() }
+                ?: UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE,
+            storageDestinationType = data[Keys.STORAGE_DEST_TYPE]?.takeIf { it.isNotBlank() }
+                ?: com.hmashik.nexacloud.domain.model.StorageDestinationType.OWN_GROUP.name,
+            storageDestinationUsername = data[Keys.STORAGE_DEST_USERNAME]?.takeIf { it.isNotBlank() },
+            lastSyncTimestamp = data[Keys.LAST_SYNC] ?: 0L,
+            syncedFolderUri = data[Keys.SYNCED_FOLDER_URI],
+            syncedFolderLabel = data[Keys.SYNCED_FOLDER_LABEL],
+            syncedTargetCloudFolderId = data[Keys.SYNCED_TARGET_CLOUD_FOLDER_ID]
+                ?: com.hmashik.nexacloud.domain.model.CloudFile.ROOT_FOLDER_ID,
+            lastFolderSyncAt = data[Keys.LAST_FOLDER_SYNC_AT] ?: 0L
+        )
+    }
+
+    suspend fun clearAccountScopedPreferences() {
+        context.nexaDataStore.edit {
+            it[Keys.STORAGE_DEST_CHAT_ID] = 0L
+            it[Keys.STORAGE_DEST_TITLE] = UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE
+            it[Keys.STORAGE_DEST_TYPE] = com.hmashik.nexacloud.domain.model.StorageDestinationType.OWN_GROUP.name
+            it.remove(Keys.STORAGE_DEST_USERNAME)
+            it[Keys.LAST_SYNC] = 0L
+            it.remove(Keys.SYNCED_FOLDER_URI)
+            it.remove(Keys.SYNCED_FOLDER_LABEL)
+            it[Keys.SYNCED_TARGET_CLOUD_FOLDER_ID] = com.hmashik.nexacloud.domain.model.CloudFile.ROOT_FOLDER_ID
+            it[Keys.LAST_FOLDER_SYNC_AT] = 0L
+        }
+    }
+
+    suspend fun restoreAccountScopedPreferences(snapshot: AccountScopedPrefsSnapshot) {
+        context.nexaDataStore.edit {
+            it[Keys.STORAGE_DEST_CHAT_ID] = snapshot.storageDestinationChatId
+            it[Keys.STORAGE_DEST_TITLE] = snapshot.storageDestinationTitle.ifBlank {
+                UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE
+            }
+            it[Keys.STORAGE_DEST_TYPE] = snapshot.storageDestinationType.ifBlank {
+                com.hmashik.nexacloud.domain.model.StorageDestinationType.OWN_GROUP.name
+            }
+            val cleanUser = snapshot.storageDestinationUsername?.trim()?.takeIf { u -> u.isNotEmpty() }
+            if (cleanUser != null) {
+                it[Keys.STORAGE_DEST_USERNAME] = cleanUser
+            } else {
+                it.remove(Keys.STORAGE_DEST_USERNAME)
+            }
+            it[Keys.LAST_SYNC] = snapshot.lastSyncTimestamp
+            if (snapshot.syncedFolderUri.isNullOrBlank()) {
+                it.remove(Keys.SYNCED_FOLDER_URI)
+                it.remove(Keys.SYNCED_FOLDER_LABEL)
+            } else {
+                it[Keys.SYNCED_FOLDER_URI] = snapshot.syncedFolderUri
+                it[Keys.SYNCED_FOLDER_LABEL] = snapshot.syncedFolderLabel ?: "Synced Folder"
+            }
+            it[Keys.SYNCED_TARGET_CLOUD_FOLDER_ID] = snapshot.syncedTargetCloudFolderId.ifBlank {
+                com.hmashik.nexacloud.domain.model.CloudFile.ROOT_FOLDER_ID
+            }
+            it[Keys.LAST_FOLDER_SYNC_AT] = snapshot.lastFolderSyncAt
+        }
+    }
 }
+
+data class AccountScopedPrefsSnapshot(
+    val storageDestinationChatId: Long = 0L,
+    val storageDestinationTitle: String = UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE,
+    val storageDestinationType: String = com.hmashik.nexacloud.domain.model.StorageDestinationType.OWN_GROUP.name,
+    val storageDestinationUsername: String? = null,
+    val lastSyncTimestamp: Long = 0L,
+    val syncedFolderUri: String? = null,
+    val syncedFolderLabel: String? = null,
+    val syncedTargetCloudFolderId: String = com.hmashik.nexacloud.domain.model.CloudFile.ROOT_FOLDER_ID,
+    val lastFolderSyncAt: Long = 0L
+)
 

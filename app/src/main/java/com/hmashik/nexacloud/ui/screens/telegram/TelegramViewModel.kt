@@ -38,6 +38,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -100,6 +102,21 @@ class TelegramViewModel @Inject constructor(
     private val isLoadingChats = MutableStateFlow(false)
     private val chatsErrorMessage = MutableStateFlow<String?>(null)
     private val folderDeleteProgressFlow = MutableStateFlow<FolderDeleteProgress?>(null)
+
+    init {
+        viewModelScope.launch {
+            preferencesDataStore.preferencesFlow
+                .map { it.activeTelegramAccountId }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    currentFolderId.value = CloudFile.ROOT_FOLDER_ID
+                    selectedFileIdsFlow.value = emptySet()
+                    rawTelegramChats.value = emptyList()
+                    chatsErrorMessage.value = null
+                }
+        }
+    }
 
     private val chatPickerStateFlow = combine(
         linkedChatDao.observeLinkedChats().map { list -> list.map { it.toDomain() } },
@@ -414,7 +431,7 @@ class TelegramViewModel @Inject constructor(
             isLoadingChats.value = true
             chatsErrorMessage.value = null
             runCatching {
-                tdLibClientManager.loadTelegramChats(limit = 100)
+                tdLibClientManager.loadTelegramChats(limit = 300)
             }.onSuccess { chats ->
                 rawTelegramChats.value = chats
             }.onFailure { err ->
@@ -479,7 +496,18 @@ class TelegramViewModel @Inject constructor(
         viewModelScope.launch {
             val targetFolder = currentFolderId.value
             feedbackController.showUploadingToast("Preparing ${uris.size} file(s)…", 0)
-            transferRepository.enqueueUploads(uris, targetFolder)
+            transferRepository.enqueueUploads(uris, targetFolder, skipDuplicatesAgainstCloud = true)
+                .onSuccess { tasks ->
+                    val skipped = (uris.size - tasks.size).coerceAtLeast(0)
+                    when {
+                        tasks.isEmpty() ->
+                            feedbackController.showInfoToast("Already exists in this folder — duplicate upload skipped.")
+                        skipped > 0 ->
+                            feedbackController.showSuccessToast("Queued ${tasks.size} file(s) ($skipped duplicate(s) skipped)")
+                        else ->
+                            feedbackController.showUploadingToast("Uploading ${tasks.size} file(s)…", 0)
+                    }
+                }
                 .onFailure { err ->
                     feedbackController.showErrorToast(err.localizedMessage ?: "Failed to queue upload.")
                 }
@@ -490,12 +518,12 @@ class TelegramViewModel @Inject constructor(
         viewModelScope.launch {
             val targetFolder = currentFolderId.value
             feedbackController.showUploadingToast("Scanning folder for upload…", 0)
-            transferRepository.enqueueFolderTreeUpload(treeUri, targetFolder)
+            transferRepository.enqueueFolderTreeUpload(treeUri, targetFolder, skipExistingCloudFiles = true)
                 .onSuccess { count ->
                     if (count > 0) {
                         feedbackController.showSuccessToast("Queued $count file(s) from folder")
                     } else {
-                        feedbackController.showInfoToast("Selected folder has no files to upload.")
+                        feedbackController.showInfoToast("No new non-duplicate files to upload in selected folder.")
                     }
                 }
                 .onFailure { err ->
@@ -764,7 +792,7 @@ class TelegramViewModel @Inject constructor(
             isSyncing.value = true
             feedbackController.showSyncToast("Syncing Telegram Cloud…", 0)
             runCatching {
-                fileRepository.performFolderAwareCloudSync(limitPerChat = 100) { pct, msg ->
+                fileRepository.performFolderAwareCloudSync(limitPerChat = 0) { pct, msg ->
                     feedbackController.showSyncToast(msg, pct)
                 }
             }.onSuccess { stats ->

@@ -195,12 +195,26 @@ object AppModule {
                 db.execSQL("DROP TABLE IF EXISTS person_albums")
             }
         }
+        val migration8To9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN uploadStage TEXT NOT NULL DEFAULT 'QUEUED'")
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN failedStage TEXT")
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN uploadRequestId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN tdlibErrorCode INTEGER")
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN tdlibErrorMessage TEXT")
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN messageSubmissionStarted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN telegramMessageReturned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE upload_tasks ADD COLUMN metadataSyncSucceeded INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE upload_tasks SET uploadStage = 'SUCCESS', telegramMessageReturned = 1, metadataSyncSucceeded = 1 WHERE status = 'COMPLETED'")
+                db.execSQL("UPDATE upload_tasks SET uploadStage = 'UPLOADING' WHERE status IN ('RUNNING', 'PAUSED', 'FAILED', 'CANCELLED')")
+            }
+        }
         return Room.databaseBuilder(
             context,
             NexaCloudDatabase::class.java,
             "nexacloud.db"
         )
-            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7, migration7To8)
+            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7, migration7To8, migration8To9)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
     }

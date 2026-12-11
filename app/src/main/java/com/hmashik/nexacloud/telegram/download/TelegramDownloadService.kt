@@ -1,11 +1,13 @@
 package com.hmashik.nexacloud.telegram.download
 
 import com.hmashik.nexacloud.telegram.client.TdLibClientManager
+import com.hmashik.nexacloud.telegram.client.TdLibException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
@@ -153,21 +155,33 @@ class TelegramDownloadService @Inject constructor(
         throw IllegalStateException("Missing Telegram file reference. Sync metadata or check Saved Messages.")
     }
 
-    suspend fun fetchRecentSavedMessagesFiles(limit: Int = 50): List<DiscoveredSavedMessageFile> {
+    suspend fun fetchRecentSavedMessagesFiles(limit: Int = 0): List<DiscoveredSavedMessageFile> {
         val chatId = clientManager.ensureSavedMessagesChatId()
         return fetchRecentChatFiles(chatId, limit)
     }
 
-    suspend fun fetchRecentChatFiles(chatId: Long, limit: Int = 100): List<DiscoveredSavedMessageFile> {
+    suspend fun fetchRecentChatFiles(chatId: Long, limit: Int = 0): List<DiscoveredSavedMessageFile> {
         if (chatId == 0L) return emptyList()
-        val messages = runCatching {
-            clientManager.sendSuspend(
-                TdApi.GetChatHistory(chatId, 0L, 0, limit, false)
-            )
-        }.getOrNull() ?: return emptyList()
+        val rawMessages = paginateChatHistory(
+            maxMessages = limit,
+            pageSize = 100,
+            fetchPage = { fromMessageId, pageSize ->
+                try {
+                    clientManager.sendSuspend(
+                        TdApi.GetChatHistory(chatId, fromMessageId, 0, pageSize, false)
+                    )
+                } catch (e: TdLibException) {
+                    if (e.code == 429 || e.message.contains("FLOOD_WAIT", ignoreCase = true) || e.message.contains("rate limit", ignoreCase = true)) {
+                        throw e
+                    }
+                    null
+                }
+            }
+        )
+        if (rawMessages.isEmpty()) return emptyList()
 
         val discovered = mutableListOf<DiscoveredSavedMessageFile>()
-        messages.messages?.forEach { msg ->
+        rawMessages.forEach { msg ->
             when (val content = msg.content) {
                 is TdApi.MessageDocument -> {
                     val caption = content.caption?.text.orEmpty()
@@ -263,6 +277,84 @@ class TelegramDownloadService @Inject constructor(
     }
 
     companion object {
+        suspend fun paginateChatHistory(
+            maxMessages: Int = 0,
+            pageSize: Int = 100,
+            delayBetweenPagesMs: Long = 30L,
+            fetchPage: suspend (fromMessageId: Long, pageSize: Int) -> TdApi.Messages?
+        ): List<TdApi.Message> {
+            val effectivePageSize = pageSize.coerceIn(1, 100)
+            val collected = mutableListOf<TdApi.Message>()
+            val seenIds = HashSet<Long>()
+            var fromMessageId = 0L
+            var pageIndex = 0
+            val maxPages = 500
+
+            while (pageIndex < maxPages) {
+                val requestSize = if (maxMessages > 0) {
+                    minOf(effectivePageSize, (maxMessages - collected.size).coerceAtLeast(1))
+                } else {
+                    effectivePageSize
+                }
+                var page: TdApi.Messages? = null
+                var floodRetried = false
+                while (true) {
+                    try {
+                        page = fetchPage(fromMessageId, requestSize)
+                        break
+                    } catch (e: TdLibException) {
+                        val isFlood = e.code == 429 ||
+                            e.message.contains("FLOOD_WAIT", ignoreCase = true) ||
+                            e.message.contains("rate limit", ignoreCase = true)
+                        if (isFlood && !floodRetried) {
+                            floodRetried = true
+                            val seconds = Regex("(\\d+)")
+                                .find(e.message)
+                                ?.groupValues
+                                ?.getOrNull(1)
+                                ?.toLongOrNull()
+                                ?.coerceIn(1L, 15L) ?: 2L
+                            delay(seconds * 1000L)
+                        } else {
+                            page = null
+                            break
+                        }
+                    } catch (_: Throwable) {
+                        page = null
+                        break
+                    }
+                }
+
+                val messages = page?.messages ?: break
+                if (messages.isEmpty()) break
+
+                var newAdded = 0
+                var minId = Long.MAX_VALUE
+                for (msg in messages) {
+                    if (msg.id < minId) {
+                        minId = msg.id
+                    }
+                    if (seenIds.add(msg.id)) {
+                        collected.add(msg)
+                        newAdded++
+                        if (maxMessages > 0 && collected.size >= maxMessages) {
+                            break
+                        }
+                    }
+                }
+
+                if (maxMessages > 0 && collected.size >= maxMessages) break
+                if (newAdded == 0 || minId == Long.MAX_VALUE || minId == 0L || minId == fromMessageId) break
+
+                fromMessageId = minId
+                pageIndex++
+                if (delayBetweenPagesMs > 0L && pageIndex >= 2) {
+                    delay(delayBetweenPagesMs)
+                }
+            }
+            return collected
+        }
+
         fun isNexaCloudMessageCaption(caption: String?): Boolean {
             if (caption.isNullOrBlank()) return false
             return caption.contains("#NEXACLOUD_FILE", ignoreCase = true) ||

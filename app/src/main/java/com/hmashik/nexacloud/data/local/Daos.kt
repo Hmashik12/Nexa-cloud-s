@@ -127,10 +127,10 @@ interface TransferDao {
     @Query("UPDATE upload_tasks SET status = 'PAUSED', bytesPerSecond = 0, updatedAt = :now WHERE id IN (:ids)")
     suspend fun pauseUploadsByIds(ids: List<String>, now: Long = System.currentTimeMillis()): Int
 
-    @Query("UPDATE upload_tasks SET status = :targetStatus, errorMessage = NULL, updatedAt = :now WHERE status IN ('PAUSED', 'WAITING_FOR_NETWORK')")
+    @Query("UPDATE upload_tasks SET status = :targetStatus, errorMessage = NULL, failedStage = NULL, tdlibErrorCode = NULL, tdlibErrorMessage = NULL, updatedAt = :now WHERE status IN ('PAUSED', 'WAITING_FOR_NETWORK')")
     suspend fun resumeAllPausedUploads(targetStatus: String, now: Long = System.currentTimeMillis()): Int
 
-    @Query("UPDATE upload_tasks SET status = :targetStatus, errorMessage = NULL, updatedAt = :now WHERE id IN (:ids)")
+    @Query("UPDATE upload_tasks SET status = :targetStatus, errorMessage = NULL, failedStage = NULL, tdlibErrorCode = NULL, tdlibErrorMessage = NULL, updatedAt = :now WHERE id IN (:ids)")
     suspend fun resumeUploadsByIds(ids: List<String>, targetStatus: String, now: Long = System.currentTimeMillis()): Int
 
     @Query("DELETE FROM upload_tasks WHERE id = :id")
@@ -221,6 +221,12 @@ interface SearchHistoryDao {
     @Query("DELETE FROM search_history WHERE query = :query")
     suspend fun deleteQuery(query: String)
 
+    @Query("SELECT * FROM search_history ORDER BY timestamp DESC")
+    suspend fun getAllOnce(): List<SearchHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<SearchHistoryEntity>)
+
     @Query("DELETE FROM search_history")
     suspend fun clearAll()
 }
@@ -254,6 +260,9 @@ interface ActivityDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(events: List<ActivityEntity>)
 
+    @Query("SELECT * FROM activity_history ORDER BY timestamp DESC")
+    suspend fun getAllOnce(): List<ActivityEntity>
+
     @Query("DELETE FROM activity_history")
     suspend fun clearAll()
 }
@@ -272,8 +281,17 @@ interface FileVersionDao {
     @Query("DELETE FROM file_versions WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
 
+    @Query("SELECT * FROM file_versions")
+    suspend fun getAllOnce(): List<FileVersionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(versions: List<FileVersionEntity>)
+
     @Query("DELETE FROM file_versions WHERE fileUuid = :fileUuid")
     suspend fun deleteAllForFile(fileUuid: String)
+
+    @Query("DELETE FROM file_versions")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -311,6 +329,9 @@ interface LinkedChatDao {
     @Query("DELETE FROM linked_chats WHERE chatId = :chatId")
     suspend fun deleteByChatId(chatId: Long)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(chats: List<LinkedChatEntity>)
+
     @Query("DELETE FROM linked_chats")
     suspend fun clearAll()
 }
@@ -326,8 +347,17 @@ interface AutomationRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(rule: AutomationRuleEntity)
 
+    @Query("SELECT * FROM automation_rules ORDER BY name ASC")
+    suspend fun getAllOnce(): List<AutomationRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rules: List<AutomationRuleEntity>)
+
     @Query("DELETE FROM automation_rules WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM automation_rules")
+    suspend fun clearAll()
 }
 
 @Dao

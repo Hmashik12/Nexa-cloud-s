@@ -62,6 +62,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hmashik.nexacloud.data.repository.TransferRepository
 import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.domain.model.TransferStatus
 import com.hmashik.nexacloud.ui.components.AppIconSlot
@@ -99,15 +100,8 @@ fun ToolsHubScreen(
     val uploadTasks by viewModel.uploadTasks.collectAsStateWithLifecycle()
     val downloadTasks by viewModel.downloadTasks.collectAsStateWithLifecycle()
     val activeTransfersCount = remember(uploadTasks, downloadTasks) {
-        uploadTasks.count {
-            it.status == TransferStatus.RUNNING ||
-                it.status == TransferStatus.QUEUED ||
-                it.status == TransferStatus.WAITING_FOR_NETWORK
-        } + downloadTasks.count {
-            it.status == TransferStatus.RUNNING ||
-                it.status == TransferStatus.QUEUED ||
-                it.status == TransferStatus.WAITING_FOR_NETWORK
-        }
+        TransferRepository.countActiveUploads(uploadTasks) +
+            TransferRepository.countActiveDownloads(downloadTasks)
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current

@@ -142,7 +142,7 @@ class CloudToolsViewModel @Inject constructor(
         viewModelScope.launch {
             _isBusy.value = true
             runCatching {
-                fileRepository.reconcileCloudWithSavedMessages(limit = 100)
+                fileRepository.reconcileCloudWithSavedMessages(limit = 0)
             }.onSuccess { report ->
                 _reconciliationReport.value = report
                 feedbackController.showSuccessToast(

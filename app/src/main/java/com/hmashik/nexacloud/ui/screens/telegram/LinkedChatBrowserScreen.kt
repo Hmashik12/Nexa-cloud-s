@@ -118,7 +118,7 @@ class LinkedChatBrowserViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             runCatching {
-                tdLibClientManager.loadChatMediaFiles(chatId, limit = 60)
+                tdLibClientManager.loadChatMediaFiles(chatId, limit = 0)
             }.onSuccess { items ->
                 _mediaItems.value = items
             }.onFailure { err ->

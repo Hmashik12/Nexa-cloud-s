@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
+import com.hmashik.nexacloud.data.repository.DuplicateFileInFolderException
 import com.hmashik.nexacloud.data.repository.FileRepository
 import com.hmashik.nexacloud.data.repository.TransferRepository
 import com.hmashik.nexacloud.domain.model.CloudFile
@@ -273,21 +274,35 @@ class FilesViewModel @Inject constructor(
         if (selected.isEmpty()) return
         viewModelScope.launch {
             var queued = 0
+            var skippedDuplicates = 0
             selected.forEach { item ->
                 val file = File(item.path)
-                if (file.exists()) {
+                if (file.exists() && file.canRead() && file.length() > 0L) {
                     transferRepository.enqueueUploadLocalFile(file, CloudFile.ROOT_FOLDER_ID)
                         .onSuccess { queued++ }
+                        .onFailure { err ->
+                            if (err is DuplicateFileInFolderException) skippedDuplicates++
+                        }
                 } else if (!item.contentUri.isNullOrBlank()) {
-                    transferRepository.enqueueUploads(listOf(Uri.parse(item.contentUri)), CloudFile.ROOT_FOLDER_ID)
-                    queued++
+                    transferRepository.enqueueUploads(
+                        listOf(Uri.parse(item.contentUri)),
+                        CloudFile.ROOT_FOLDER_ID,
+                        skipDuplicatesAgainstCloud = true
+                    ).onSuccess { tasks ->
+                        if (tasks.isNotEmpty()) queued += tasks.size else skippedDuplicates++
+                    }
                 }
             }
             selectedPathsFlow.value = emptySet()
-            if (queued > 0) {
-                feedbackController.showUploadingToast("Uploading $queued selected file(s)…", 0)
-            } else {
-                feedbackController.showErrorToast("Unable to queue selected files for upload.")
+            when {
+                queued > 0 && skippedDuplicates > 0 ->
+                    feedbackController.showUploadingToast("Uploading $queued file(s) ($skippedDuplicates duplicate skipped)…", 0)
+                queued > 0 ->
+                    feedbackController.showUploadingToast("Uploading $queued selected file(s)…", 0)
+                skippedDuplicates > 0 ->
+                    feedbackController.showInfoToast("Skipped $skippedDuplicates duplicate file(s) already in folder.")
+                else ->
+                    feedbackController.showErrorToast("Unable to queue selected files for upload.")
             }
         }
     }
@@ -372,15 +387,34 @@ class FilesViewModel @Inject constructor(
     fun uploadDeviceFileToCloud(item: DeviceFileItem) {
         viewModelScope.launch {
             val file = File(item.path)
-            if (file.exists()) {
-                feedbackController.showUploadingToast("Uploading ${item.name}…", 0)
+            if (file.exists() && file.canRead() && file.length() > 0L) {
+                feedbackController.showUploadingToast("Preparing ${item.name}…", 0)
                 transferRepository.enqueueUploadLocalFile(file, CloudFile.ROOT_FOLDER_ID)
+                    .onSuccess {
+                        feedbackController.showUploadingToast("Uploading ${item.name}…", 0)
+                    }
                     .onFailure { err ->
-                        feedbackController.showErrorToast(err.localizedMessage ?: "Failed to upload file.")
+                        if (err is DuplicateFileInFolderException) {
+                            feedbackController.showInfoToast("\"${item.name}\" already exists in this folder.")
+                        } else {
+                            feedbackController.showErrorToast(err.localizedMessage ?: "Failed to upload file.")
+                        }
                     }
             } else if (!item.contentUri.isNullOrBlank()) {
-                feedbackController.showUploadingToast("Uploading ${item.name}…", 0)
-                transferRepository.enqueueUploads(listOf(Uri.parse(item.contentUri)), CloudFile.ROOT_FOLDER_ID)
+                feedbackController.showUploadingToast("Preparing ${item.name}…", 0)
+                transferRepository.enqueueUploads(
+                    listOf(Uri.parse(item.contentUri)),
+                    CloudFile.ROOT_FOLDER_ID,
+                    skipDuplicatesAgainstCloud = true
+                ).onSuccess { tasks ->
+                    if (tasks.isNotEmpty()) {
+                        feedbackController.showUploadingToast("Uploading ${item.name}…", 0)
+                    } else {
+                        feedbackController.showInfoToast("\"${item.name}\" already exists in this folder.")
+                    }
+                }.onFailure { err ->
+                    feedbackController.showErrorToast(err.localizedMessage ?: "Failed to upload file.")
+                }
             } else {
                 feedbackController.showErrorToast("File cannot be read.")
             }

@@ -180,30 +180,49 @@ data class UploadTaskEntity(
     val telegramMessageId: Long,
     val errorMessage: String?,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val uploadStage: String = com.hmashik.nexacloud.domain.model.UploadStage.QUEUED.name,
+    val failedStage: String? = null,
+    val uploadRequestId: String = "",
+    val tdlibErrorCode: Int? = null,
+    val tdlibErrorMessage: String? = null,
+    val messageSubmissionStarted: Boolean = false,
+    val telegramMessageReturned: Boolean = false,
+    val metadataSyncSucceeded: Boolean = false
 )
 
-fun UploadTaskEntity.toDomain(): UploadTask = UploadTask(
-    id = id,
-    fileUuid = fileUuid,
-    fileName = fileName,
-    mimeType = mimeType,
-    totalBytes = totalBytes,
-    uploadedBytes = uploadedBytes,
-    bytesPerSecond = bytesPerSecond,
-    status = TransferStatus.valueOf(status),
-    folderId = folderId,
-    sourceUri = sourceUri,
-    localTempPath = localTempPath,
-    sha256 = sha256,
-    telegramFileId = telegramFileId,
-    telegramRemoteFileId = telegramRemoteFileId,
-    telegramChatId = telegramChatId,
-    telegramMessageId = telegramMessageId,
-    errorMessage = errorMessage,
-    createdAt = createdAt,
-    updatedAt = updatedAt
-)
+fun UploadTaskEntity.toDomain(): UploadTask {
+    val parsedStatus = TransferStatus.valueOf(status)
+    return UploadTask(
+        id = id,
+        fileUuid = fileUuid,
+        fileName = fileName,
+        mimeType = mimeType,
+        totalBytes = totalBytes,
+        uploadedBytes = uploadedBytes,
+        bytesPerSecond = bytesPerSecond,
+        status = parsedStatus,
+        folderId = folderId,
+        sourceUri = sourceUri,
+        localTempPath = localTempPath,
+        sha256 = sha256,
+        telegramFileId = telegramFileId,
+        telegramRemoteFileId = telegramRemoteFileId,
+        telegramChatId = telegramChatId,
+        telegramMessageId = telegramMessageId,
+        errorMessage = errorMessage,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        uploadStage = com.hmashik.nexacloud.domain.model.UploadStage.fromStored(uploadStage, parsedStatus),
+        failedStage = com.hmashik.nexacloud.domain.model.UploadStage.fromStoredOrNull(failedStage),
+        uploadRequestId = uploadRequestId,
+        tdlibErrorCode = tdlibErrorCode,
+        tdlibErrorMessage = tdlibErrorMessage,
+        messageSubmissionStarted = messageSubmissionStarted,
+        telegramMessageReturned = telegramMessageReturned || (telegramChatId != 0L && telegramMessageId != 0L),
+        metadataSyncSucceeded = metadataSyncSucceeded
+    )
+}
 
 fun UploadTask.toEntity(): UploadTaskEntity = UploadTaskEntity(
     id = id,
@@ -224,7 +243,15 @@ fun UploadTask.toEntity(): UploadTaskEntity = UploadTaskEntity(
     telegramMessageId = telegramMessageId,
     errorMessage = errorMessage,
     createdAt = createdAt,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    uploadStage = uploadStage.name,
+    failedStage = failedStage?.name,
+    uploadRequestId = uploadRequestId,
+    tdlibErrorCode = tdlibErrorCode,
+    tdlibErrorMessage = tdlibErrorMessage,
+    messageSubmissionStarted = messageSubmissionStarted,
+    telegramMessageReturned = telegramMessageReturned,
+    metadataSyncSucceeded = metadataSyncSucceeded
 )
 
 @Entity(tableName = "download_tasks")

@@ -356,44 +356,59 @@ class FileRepository @Inject constructor(
     suspend fun getFolderById(folderId: String): CloudFolder? =
         folderDao.getFolderById(folderId)?.toDomain()
 
-    suspend fun getOrInitializeFolderTelegramChat(folderId: String): Long = folderMutex.withLock {
+    suspend fun getOrInitializeFolderTelegramChat(folderId: String): Long {
         if (folderId.isBlank() || folderId == CloudFile.ROOT_FOLDER_ID) {
             val rootId = runCatching { tdLibClientManager.getOrCreateRootStorageGroup().getOrNull() }.getOrNull() ?: 0L
-            runCatching { syncNeXaCloudChatFolderTab() }
-            return@withLock rootId
+            if (rootId != 0L) {
+                runCatching { syncNeXaCloudChatFolderTab() }
+            }
+            return rootId
         }
-        val existing = folderDao.getFolderById(folderId) ?: return@withLock 0L
-        if (existing.telegramChatId != 0L) {
-            val access = tdLibClientManager.checkChatAccess(existing.telegramChatId)
+        val preExisting = folderDao.getFolderById(folderId) ?: return 0L
+        if (preExisting.telegramChatId != 0L) {
+            val access = tdLibClientManager.checkChatAccess(preExisting.telegramChatId)
             if (access == ChatAccessStatus.INACCESSIBLE) {
                 throw InaccessibleFolderGroupException(
-                    "Telegram storage group for \"${existing.name}\" is no longer accessible. Recover or relink it instead of creating a duplicate group."
+                    "Telegram storage group for \"${preExisting.name}\" is no longer accessible. Recover or relink it instead of creating a duplicate group."
                 )
             }
-            return@withLock existing.telegramChatId
+            return preExisting.telegramChatId
         }
-        val cleanName = tdLibClientManager.cleanFolderDisplayName(existing.name).ifBlank { "Folder" }
-        val discoveredExisting = runCatching {
-            tdLibClientManager.findChatByFolderId(existing.id)?.id
-        }.getOrNull()
-        val resolvedChatId = discoveredExisting ?: runCatching {
-            tdLibClientManager.getOrCreateFolderStorageGroup(
-                folderUuid = existing.id,
-                folderName = cleanName,
-                accent = existing.colorHex,
-                parentId = existing.parentId
-            ).getOrNull()
-        }.getOrNull() ?: return@withLock 0L
 
-        val updated = existing.copy(
-            name = cleanName,
-            telegramChatId = resolvedChatId,
-            syncPending = true
-        )
-        folderDao.upsert(updated)
-        syncRepository.syncFolderNowOrQueue(updated.toDomain())
-        runCatching { syncNeXaCloudChatFolderTab() }
-        return@withLock resolvedChatId
+        return folderMutex.withLock {
+            val existing = folderDao.getFolderById(folderId) ?: return@withLock 0L
+            if (existing.telegramChatId != 0L) {
+                val access = tdLibClientManager.checkChatAccess(existing.telegramChatId)
+                if (access == ChatAccessStatus.INACCESSIBLE) {
+                    throw InaccessibleFolderGroupException(
+                        "Telegram storage group for \"${existing.name}\" is no longer accessible. Recover or relink it instead of creating a duplicate group."
+                    )
+                }
+                return@withLock existing.telegramChatId
+            }
+            val cleanName = tdLibClientManager.cleanFolderDisplayName(existing.name).ifBlank { "Folder" }
+            val discoveredExisting = runCatching {
+                tdLibClientManager.findChatByFolderId(existing.id)?.id
+            }.getOrNull()
+            val resolvedChatId = discoveredExisting ?: runCatching {
+                tdLibClientManager.getOrCreateFolderStorageGroup(
+                    folderUuid = existing.id,
+                    folderName = cleanName,
+                    accent = existing.colorHex,
+                    parentId = existing.parentId
+                ).getOrNull()
+            }.getOrNull() ?: return@withLock 0L
+
+            val updated = existing.copy(
+                name = cleanName,
+                telegramChatId = resolvedChatId,
+                syncPending = true
+            )
+            folderDao.upsert(updated)
+            syncRepository.syncFolderNowOrQueue(updated.toDomain())
+            runCatching { syncNeXaCloudChatFolderTab() }
+            resolvedChatId
+        }
     }
 
     suspend fun updateFolderColor(folder: CloudFolder, colorHex: String) {
@@ -841,6 +856,18 @@ class FileRepository @Inject constructor(
         )
     }
 
+    suspend fun saveConfirmedTelegramFileLocally(file: CloudFile) {
+        fileDao.upsert(file.copy(syncPending = true).toEntity())
+    }
+
+    suspend fun syncUploadedFileMetadata(file: CloudFile, destinationLabel: String = "Saved Messages"): Result<Unit> {
+        return runCatching {
+            fileDao.upsert(file.copy(syncPending = true).toEntity())
+            syncRepository.syncFileNowOrQueue(file)
+            syncRepository.recordActivity("UPLOADED", file.displayName, file.uuid, destinationLabel)
+        }
+    }
+
     suspend fun registerUploadedFile(file: CloudFile, destinationLabel: String = "Saved Messages") {
         fileDao.upsert(file.copy(syncPending = true).toEntity())
         syncRepository.syncFileNowOrQueue(file)
@@ -1063,7 +1090,7 @@ class FileRepository @Inject constructor(
     }
 
     suspend fun performFolderAwareCloudSync(
-        limitPerChat: Int = 100,
+        limitPerChat: Int = 0,
         onProgress: (percent: Int, message: String) -> Unit = { _, _ -> }
     ): CloudSyncStats = coroutineScope {
         onProgress(5, "Connecting to Telegram Cloud…")
@@ -1384,7 +1411,7 @@ class FileRepository @Inject constructor(
         return recovery.id
     }
 
-    suspend fun reconcileCloudWithSavedMessages(limit: Int = 100): CloudReconciliationReport {
+    suspend fun reconcileCloudWithSavedMessages(limit: Int = 0): CloudReconciliationReport {
         val syncStats = performFolderAwareCloudSync(limitPerChat = limit)
         val scannedChatIds = buildSet {
             folderDao.getAllFoldersOnce()

@@ -1,5 +1,7 @@
 package com.hmashik.nexacloud.telegram.auth
 
+import com.hmashik.nexacloud.data.local.TelegramAccountDao
+import com.hmashik.nexacloud.data.repository.AccountSessionIsolationManager
 import com.hmashik.nexacloud.security.TelegramCredentialsProvider
 import com.hmashik.nexacloud.telegram.client.TdLibClientManager
 import com.hmashik.nexacloud.telegram.client.TelegramConnectionStatus
@@ -53,7 +55,9 @@ data class TelegramUserProfile(
 @Singleton
 class TelegramAuthManager @Inject constructor(
     private val clientManager: TdLibClientManager,
-    private val credentialsProvider: TelegramCredentialsProvider
+    private val credentialsProvider: TelegramCredentialsProvider,
+    private val accountSessionIsolationManager: AccountSessionIsolationManager,
+    private val telegramAccountDao: TelegramAccountDao
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -290,8 +294,13 @@ class TelegramAuthManager @Inject constructor(
     suspend fun logout(): Result<Unit> {
         _errorMessage.value = null
         _isBusy.value = true
+        val loggedOutId = clientManager.currentUser.value?.id ?: 0L
         return runCatching {
             clientManager.sendSuspend(TdApi.LogOut())
+            accountSessionIsolationManager.clearOnLogout(loggedOutId)
+            if (loggedOutId > 0L) {
+                runCatching { telegramAccountDao.deleteAccount(loggedOutId) }
+            }
             Unit
         }.onFailure { err ->
             _errorMessage.value = err.localizedMessage ?: "Failed to log out from Telegram."

@@ -7,10 +7,16 @@ import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.local.VaultFolderEntity
 import com.hmashik.nexacloud.data.local.VaultItemEntity
 import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
+import com.hmashik.nexacloud.data.repository.TransferRepository
 import com.hmashik.nexacloud.domain.model.AppUiStyle
+import com.hmashik.nexacloud.domain.model.DownloadTask
 import com.hmashik.nexacloud.domain.model.FileCategory
+import com.hmashik.nexacloud.domain.model.TransferStatus
+import com.hmashik.nexacloud.domain.model.UploadTask
 import com.hmashik.nexacloud.ui.screens.viewer.SiblingNavState
 import com.hmashik.nexacloud.ui.theme.resolveAppStyleTokens
+import com.hmashik.nexacloud.utils.FileUtils
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -170,5 +176,59 @@ class NexaCloudV3PrdTest {
         val last = SiblingNavState(currentIndex = 2, totalCount = 3)
         assertTrue(last.hasPrevious)
         assertFalse(last.hasNext)
+    }
+
+    @Test
+    fun sortTasksForDisplay_alwaysPlacesRunningAtTopStably() {
+        val uploads = listOf(
+            UploadTask("u_done", "f1", "done.bin", "application/octet-stream", 100L, 100L, 0L, TransferStatus.COMPLETED, "root", "", "", "", createdAt = 10L, updatedAt = 999L),
+            UploadTask("u_queued", "f2", "queued.bin", "application/octet-stream", 100L, 0L, 0L, TransferStatus.QUEUED, "root", "", "", "", createdAt = 20L, updatedAt = 800L),
+            UploadTask("u_run2", "f3", "run2.bin", "application/octet-stream", 100L, 50L, 10L, TransferStatus.RUNNING, "root", "", "", "", createdAt = 200L, updatedAt = 500L),
+            UploadTask("u_paused", "f4", "paused.bin", "application/octet-stream", 100L, 20L, 0L, TransferStatus.PAUSED, "root", "", "", "", createdAt = 5L, updatedAt = 900L),
+            UploadTask("u_run1", "f5", "run1.bin", "application/octet-stream", 100L, 10L, 10L, TransferStatus.RUNNING, "root", "", "", "", createdAt = 100L, updatedAt = 1000L)
+        )
+        val sortedUploads = TransferRepository.sortUploadTasksForDisplay(uploads)
+        assertEquals(listOf("u_run1", "u_run2", "u_queued", "u_paused", "u_done"), sortedUploads.map { it.id })
+
+        val downloads = listOf(
+            DownloadTask("d_paused", "f1", "paused.bin", "application/octet-stream", 100L, 10L, 0L, TransferStatus.PAUSED, 1L, 1L, 1, "r1", createdAt = 10L, updatedAt = 900L),
+            DownloadTask("d_run2", "f2", "run2.bin", "application/octet-stream", 100L, 50L, 10L, TransferStatus.RUNNING, 1L, 2L, 2, "r2", createdAt = 300L, updatedAt = 400L),
+            DownloadTask("d_queued", "f3", "queued.bin", "application/octet-stream", 100L, 0L, 0L, TransferStatus.QUEUED, 1L, 3L, 3, "r3", createdAt = 10L, updatedAt = 700L),
+            DownloadTask("d_run1", "f4", "run1.bin", "application/octet-stream", 100L, 20L, 10L, TransferStatus.RUNNING, 1L, 4L, 4, "r4", createdAt = 100L, updatedAt = 999L)
+        )
+        val sortedDownloads = TransferRepository.sortDownloadTasksForDisplay(downloads)
+        assertEquals(listOf("d_run1", "d_run2", "d_queued", "d_paused"), sortedDownloads.map { it.id })
+    }
+
+    @Test
+    fun preferencesDataStore_supportsCustomConcurrentLimitUpTo30() = runTest {
+        val prefs = PreferencesDataStore(testContext)
+        prefs.setMaxConcurrentUploads(30)
+        prefs.setMaxConcurrentDownloads(18)
+        var current = prefs.preferencesFlow.first()
+        assertEquals(30, current.maxConcurrentUploads)
+        assertEquals(18, current.maxConcurrentDownloads)
+
+        prefs.setMaxConcurrentUploads(99)
+        prefs.setMaxConcurrentDownloads(0)
+        current = prefs.preferencesFlow.first()
+        assertEquals(30, current.maxConcurrentUploads)
+        assertEquals(1, current.maxConcurrentDownloads)
+    }
+
+    @Test
+    fun cleanupUploadStagingForTask_neverDeletesOriginalUserFiles() {
+        val userDir = File(tempRootDir, "DCIM/Camera").apply { mkdirs() }
+        val originalVideo = File(userDir, "VID_1GB.mp4").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+        FileUtils.cleanupUploadStagingForTask(originalVideo.absolutePath)
+        assertTrue(originalVideo.exists())
+
+        val stagedFile = FileUtils.createUploadStagingFile(testContext, "up_test_1", "VID_1GB.mp4").apply {
+            writeBytes(byteArrayOf(5, 6, 7))
+        }
+        assertTrue(stagedFile.exists())
+        FileUtils.cleanupUploadStagingForTask(stagedFile.absolutePath)
+        assertFalse(stagedFile.exists())
     }
 }

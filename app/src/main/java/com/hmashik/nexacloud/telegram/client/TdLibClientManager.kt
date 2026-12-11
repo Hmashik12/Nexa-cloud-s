@@ -8,8 +8,10 @@ import com.hmashik.nexacloud.data.local.LoginActivityEntity
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.local.TelegramAccountDao
 import com.hmashik.nexacloud.data.local.TelegramAccountEntity
+import com.hmashik.nexacloud.data.repository.AccountSessionIsolationManager
 import com.hmashik.nexacloud.security.KeystoreCryptoManager
 import com.hmashik.nexacloud.security.TelegramCredentialsProvider
+import com.hmashik.nexacloud.telegram.download.TelegramDownloadService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -17,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,10 +56,19 @@ sealed interface TelegramConnectionStatus {
 
 sealed interface MessageSendEvent {
     data class Succeeded(val oldMessageId: Long, val message: TdApi.Message) : MessageSendEvent
-    data class Failed(val oldMessageId: Long, val errorCode: Int, val errorMessage: String) : MessageSendEvent
+    data class Failed(
+        val oldMessageId: Long,
+        val errorCode: Int,
+        val errorMessage: String,
+        val rawErrorMessage: String = errorMessage
+    ) : MessageSendEvent
 }
 
-class TdLibException(val code: Int, override val message: String) : Exception(message)
+class TdLibException(
+    val code: Int,
+    override val message: String,
+    val rawMessage: String = message
+) : Exception(message)
 
 @Singleton
 class TdLibClientManager @Inject constructor(
@@ -64,7 +77,8 @@ class TdLibClientManager @Inject constructor(
     private val keystoreCryptoManager: KeystoreCryptoManager,
     private val preferencesDataStore: PreferencesDataStore,
     private val telegramAccountDao: TelegramAccountDao,
-    private val loginActivityDao: LoginActivityDao
+    private val loginActivityDao: LoginActivityDao,
+    private val accountSessionIsolationManager: AccountSessionIsolationManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -124,10 +138,23 @@ class TdLibClientManager @Inject constructor(
     private val _savedMessagesChatId = MutableStateFlow<Long?>(null)
     val savedMessagesChatId: StateFlow<Long?> = _savedMessagesChatId.asStateFlow()
 
-    private val _fileUpdates = MutableSharedFlow<TdApi.File>(extraBufferCapacity = 256)
+    private val _fileUpdates = MutableSharedFlow<TdApi.File>(
+        extraBufferCapacity = 2048,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val fileUpdates: SharedFlow<TdApi.File> = _fileUpdates.asSharedFlow()
 
-    private val _messageSendEvents = MutableSharedFlow<MessageSendEvent>(extraBufferCapacity = 64)
+    private val fileUpdateChannels = ConcurrentHashMap<Int, java.util.concurrent.CopyOnWriteArrayList<Channel<TdApi.File>>>()
+    private val recentTdLibLogLock = Any()
+    private val recentTdLibErrorLogs = ArrayDeque<String>(200)
+
+    private val _accountActivatedEvents = MutableSharedFlow<Long>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val accountActivatedEvents: SharedFlow<Long> = _accountActivatedEvents.asSharedFlow()
+
+    private val _messageSendEvents = MutableSharedFlow<MessageSendEvent>(extraBufferCapacity = 256)
     val messageSendEvents: SharedFlow<MessageSendEvent> = _messageSendEvents.asSharedFlow()
 
     private val _clientInitError = MutableStateFlow<String?>(null)
@@ -144,6 +171,60 @@ class TdLibClientManager @Inject constructor(
     private val folderChatCache = ConcurrentHashMap<String, Long>()
     private val _chatFolders = MutableStateFlow<List<TdApi.ChatFolderInfo>>(emptyList())
 
+    fun registerFileChannel(fileId: Int): Channel<TdApi.File> {
+        val ch = Channel<TdApi.File>(Channel.CONFLATED)
+        val list = fileUpdateChannels.computeIfAbsent(fileId) {
+            java.util.concurrent.CopyOnWriteArrayList()
+        }
+        list.add(ch)
+        return ch
+    }
+
+    fun unregisterFileChannel(fileId: Int, channel: Channel<TdApi.File>? = null) {
+        if (channel == null) {
+            val removed = fileUpdateChannels.remove(fileId)
+            removed?.forEach { it.close() }
+        } else {
+            fileUpdateChannels[fileId]?.let { list ->
+                list.remove(channel)
+                if (list.isEmpty()) {
+                    fileUpdateChannels.remove(fileId, list)
+                }
+            }
+            channel.close()
+        }
+    }
+
+    fun getRecentTdLibDiagnosticLogs(): List<String> = synchronized(recentTdLibLogLock) {
+        recentTdLibErrorLogs.toList()
+    }
+
+    private fun installTdLibLogHandler() {
+        runCatching {
+            Client.setLogMessageHandler(2) { verbosity, message ->
+                if (!message.isNullOrBlank() && (verbosity <= 1 ||
+                        message.contains("upload", ignoreCase = true) ||
+                        message.contains("error", ignoreCase = true) ||
+                        message.contains("fail", ignoreCase = true) ||
+                        message.contains("flood", ignoreCase = true) ||
+                        message.contains("timeout", ignoreCase = true) ||
+                        message.contains("network", ignoreCase = true) ||
+                        message.contains("file", ignoreCase = true))
+                ) {
+                    val timeFmt = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).apply {
+                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    }.format(java.util.Date())
+                    synchronized(recentTdLibLogLock) {
+                        if (recentTdLibErrorLogs.size >= 200) {
+                            recentTdLibErrorLogs.removeFirst()
+                        }
+                        recentTdLibErrorLogs.addLast("[$timeFmt UTC][v$verbosity] ${message.trim().take(320)}")
+                    }
+                }
+            }
+        }
+    }
+
     @Synchronized
     fun ensureInitialized(): Boolean {
         if (client != null) return true
@@ -159,7 +240,7 @@ class TdLibClientManager @Inject constructor(
                     activeDbDirName = activeAccount.dbDirectoryName
                 }
             }
-            Client.setLogMessageHandler(1) { _, _ -> /* suppress noisy TDLib logs in production */ }
+            installTdLibLogHandler()
             val newClientId = clientCounter.incrementAndGet()
             activeClientId = newClientId
             client = Client.create(
@@ -187,6 +268,10 @@ class TdLibClientManager @Inject constructor(
         _profilePhotoPath.value = null
         trackedProfilePhotoFileId = 0
         folderChatCache.clear()
+        _chatFolders.value = emptyList()
+        fileUpdateChannels.values.forEach { list -> list.forEach { it.close() } }
+        fileUpdateChannels.clear()
+        _connectionStatus.value = TelegramConnectionStatus.Uninitialized
         _clientInitError.value = null
         _authorizationState.value = null
 
@@ -201,7 +286,7 @@ class TdLibClientManager @Inject constructor(
         }
 
         try {
-            Client.setLogMessageHandler(1) { _, _ -> }
+            installTdLibLogHandler()
             client = Client.create(
                 { obj -> handleActiveUpdate(newClientId, obj) },
                 { ex -> if (activeClientId == newClientId) _clientInitError.value = ex.localizedMessage },
@@ -225,7 +310,7 @@ class TdLibClientManager @Inject constructor(
         isAddAccountInProgress.value = true
 
         try {
-            Client.setLogMessageHandler(1) { _, _ -> }
+            installTdLibLogHandler()
             addAccountClient = Client.create(
                 { obj -> handleAddAccountUpdate(newAuthId, obj) },
                 { ex -> if (addAccountClientId == newAuthId) _clientInitError.value = ex.localizedMessage },
@@ -307,6 +392,7 @@ class TdLibClientManager @Inject constructor(
                 }
             }
             is TdApi.UpdateFile -> {
+                fileUpdateChannels[obj.file.id]?.forEach { it.trySend(obj.file) }
                 _fileUpdates.tryEmit(obj.file)
                 if (obj.file.id == trackedProfilePhotoFileId &&
                     obj.file.local?.isDownloadingCompleted == true &&
@@ -328,11 +414,14 @@ class TdLibClientManager @Inject constructor(
                 _chatFolders.value = obj.chatFolders?.toList().orEmpty()
             }
             is TdApi.UpdateMessageSendFailed -> {
+                val rawErr = obj.error?.message.orEmpty()
+                val errCode = obj.error?.code ?: 0
                 _messageSendEvents.tryEmit(
                     MessageSendEvent.Failed(
                         oldMessageId = obj.oldMessageId,
-                        errorCode = obj.error.code,
-                        errorMessage = formatTdError(obj.error.code, obj.error.message)
+                        errorCode = errCode,
+                        errorMessage = formatTdError(errCode, rawErr),
+                        rawErrorMessage = rawErr
                     )
                 )
             }
@@ -390,6 +479,12 @@ class TdLibClientManager @Inject constructor(
                 isActive = true,
                 lastUsedAt = System.currentTimeMillis()
             )
+            val previousAccountId = _currentUser.value?.id ?: 0L
+            accountSessionIsolationManager.switchToAccountCatalog(
+                targetAccountId = user.id,
+                previousAccountIdHint = previousAccountId
+            )
+
             telegramAccountDao.upsert(accountEntity)
             telegramAccountDao.setActiveAccount(user.id)
             preferencesDataStore.setActiveTelegramAccountId(user.id)
@@ -411,6 +506,11 @@ class TdLibClientManager @Inject constructor(
                 runCatching { oldActiveClient.send(TdApi.Close()) { } }
             }
 
+            folderChatCache.clear()
+            _chatFolders.value = emptyList()
+            fileUpdateChannels.values.forEach { list -> list.forEach { it.close() } }
+            fileUpdateChannels.clear()
+
             // Promote addAccountClient to activeClient!
             activeDbDirName = addAccountDbDirName
             activeClientId = addAccountClientId
@@ -423,6 +523,7 @@ class TdLibClientManager @Inject constructor(
             requestProfilePhotoDownload(user)
             val chat = sendSuspend<TdApi.Chat>(TdApi.CreatePrivateChat(user.id, false))
             _savedMessagesChatId.value = chat.id
+            _accountActivatedEvents.tryEmit(user.id)
         }.onFailure { err ->
             _clientInitError.value = err.localizedMessage
         }
@@ -461,6 +562,7 @@ class TdLibClientManager @Inject constructor(
     suspend fun refreshCurrentUserAndSavedMessages() {
         runCatching {
             val user = sendSuspend<TdApi.User>(TdApi.GetMe())
+            accountSessionIsolationManager.switchToAccountCatalog(targetAccountId = user.id)
             _currentUser.value = user
             requestProfilePhotoDownload(user)
             val chat = sendSuspend<TdApi.Chat>(TdApi.CreatePrivateChat(user.id, false))
@@ -496,6 +598,7 @@ class TdLibClientManager @Inject constructor(
                     isSuspicious = false
                 )
             )
+            _accountActivatedEvents.tryEmit(user.id)
         }.onFailure { err ->
             _clientInitError.value = err.localizedMessage
         }
@@ -528,6 +631,36 @@ class TdLibClientManager @Inject constructor(
             ?: throw IllegalStateException("Telegram Saved Messages chat is unavailable. Ensure Telegram is signed in.")
     }
 
+    suspend fun isCurrentUserPremium(): Boolean {
+        _currentUser.value?.let { return it.isPremium }
+        if (!ensureInitialized()) return false
+        val me = runCatching { sendSuspend(TdApi.GetMe()) }.getOrNull() ?: return false
+        _currentUser.value = me
+        return me.isPremium
+    }
+
+    suspend fun findUploadedFileMessageInChat(chatId: Long, fileUuid: String): TdApi.Message? {
+        if (chatId == 0L || fileUuid.isBlank() || !ensureInitialized()) return null
+        val messages = runCatching {
+            sendSuspend(TdApi.GetChatHistory(chatId, 0L, 0, 30, false)).messages
+        }.getOrNull() ?: return null
+        val needle = "id:$fileUuid"
+        return messages.firstOrNull { msg ->
+            msg.sendingState == null && msg.id != 0L && extractCaptionText(msg).contains(needle, ignoreCase = true)
+        }
+    }
+
+    private fun extractCaptionText(message: TdApi.Message): String {
+        return when (val content = message.content) {
+            is TdApi.MessageDocument -> content.caption?.text.orEmpty()
+            is TdApi.MessageVideo -> content.caption?.text.orEmpty()
+            is TdApi.MessageAudio -> content.caption?.text.orEmpty()
+            is TdApi.MessagePhoto -> content.caption?.text.orEmpty()
+            is TdApi.MessageText -> content.text?.text.orEmpty()
+            else -> ""
+        }
+    }
+
     @Suppress("UNCHECKED_CAST")
     suspend fun <T : TdApi.Object> sendSuspend(function: TdApi.Function<T>): T {
         if (!ensureInitialized()) {
@@ -537,9 +670,12 @@ class TdLibClientManager @Inject constructor(
         val deferred = CompletableDeferred<T>()
         tdClient.send(function, { obj ->
             when (obj) {
-                is TdApi.Error -> deferred.completeExceptionally(
-                    TdLibException(obj.code, formatTdError(obj.code, obj.message))
-                )
+                is TdApi.Error -> {
+                    val rawMsg = obj.message.orEmpty()
+                    deferred.completeExceptionally(
+                        TdLibException(obj.code, formatTdError(obj.code, rawMsg), rawMsg)
+                    )
+                }
                 else -> {
                     runCatching { obj as T }
                         .onSuccess { deferred.complete(it) }
@@ -610,13 +746,32 @@ class TdLibClientManager @Inject constructor(
         }
     }
 
-    suspend fun loadTelegramChats(limit: Int = 100): List<LoadedTelegramChat> {
+    suspend fun loadAllMainChatIds(maxChats: Int = 500, includeNexaSearch: Boolean = true): List<Long> {
         if (!ensureInitialized()) return emptyList()
-        runCatching {
-            sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), limit))
+        val cap = maxChats.coerceAtLeast(100)
+        var lastCount = -1
+        repeat(12) {
+            val loadRes = runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 100)) }
+            if (loadRes.isFailure) return@repeat
+            val countNow = runCatching {
+                sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), cap)).chatIds?.size ?: 0
+            }.getOrDefault(0)
+            if (countNow >= cap || countNow == lastCount) return@repeat
+            lastCount = countNow
         }
-        val chats = sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), limit))
-        val chatIds = chats.chatIds ?: LongArray(0)
+        val mainIds = runCatching {
+            sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), cap)).chatIds?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+        if (!includeNexaSearch) return mainIds.distinct()
+        val nexaSearchIds = runCatching {
+            sendSuspend<TdApi.Chats>(TdApi.SearchChats("Nexa", 100)).chatIds?.toList().orEmpty()
+        }.getOrDefault(emptyList())
+        return (mainIds + nexaSearchIds).distinct()
+    }
+
+    suspend fun loadTelegramChats(limit: Int = 300): List<LoadedTelegramChat> {
+        if (!ensureInitialized()) return emptyList()
+        val chatIds = loadAllMainChatIds(maxChats = limit.coerceAtLeast(100), includeNexaSearch = false)
         val savedId = _savedMessagesChatId.value
         val semaphore = Semaphore(10)
         return coroutineScope {
@@ -663,13 +818,25 @@ class TdLibClientManager @Inject constructor(
         }
     }
 
-    suspend fun loadChatMediaFiles(chatId: Long, limit: Int = 60): List<ChatMediaFileItem> {
+    suspend fun loadChatMediaFiles(chatId: Long, limit: Int = 0): List<ChatMediaFileItem> {
         if (!ensureInitialized()) return emptyList()
         val chat = runCatching { sendSuspend(TdApi.GetChat(chatId)) }.getOrNull()
         val isProtected = chat?.hasProtectedContent == true
-        val history = sendSuspend(TdApi.GetChatHistory(chatId, 0L, 0, limit, false))
+        val rawMessages = TelegramDownloadService.paginateChatHistory(
+            maxMessages = limit,
+            fetchPage = { fromMessageId, pageSize ->
+                try {
+                    sendSuspend(TdApi.GetChatHistory(chatId, fromMessageId, 0, pageSize, false))
+                } catch (e: TdLibException) {
+                    if (e.code == 429 || e.message.contains("FLOOD_WAIT", ignoreCase = true) || e.message.contains("rate limit", ignoreCase = true)) {
+                        throw e
+                    }
+                    null
+                }
+            }
+        )
         val out = mutableListOf<ChatMediaFileItem>()
-        history.messages?.forEach { msg ->
+        rawMessages.forEach { msg ->
             when (val content = msg.content) {
                 is TdApi.MessageDocument -> {
                     val doc = content.document ?: return@forEach
@@ -917,14 +1084,7 @@ class TdLibClientManager @Inject constructor(
             if (chat != null) return chat else folderChatCache.remove(folderUuid)
         }
         return runCatching {
-            val searchResult = runCatching { sendSuspend<TdApi.Chats>(TdApi.SearchChats("Nexa", 100)) }.getOrNull()
-            val chatIdsList = if (searchResult != null && searchResult.chatIds.isNotEmpty()) {
-                searchResult.chatIds.toList()
-            } else {
-                runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
-                val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
-                chats.chatIds.toList()
-            }
+            val chatIdsList = loadAllMainChatIds(maxChats = 500, includeNexaSearch = true)
             val semaphore = Semaphore(15)
             val matched = coroutineScope {
                 chatIdsList.map { chatId ->
@@ -954,14 +1114,7 @@ class TdLibClientManager @Inject constructor(
     suspend fun discoverNexaCloudFolderGroups(): List<DiscoveredTelegramFolderGroup> {
         if (!ensureInitialized()) return emptyList()
         return runCatching {
-            val searchResult = runCatching { sendSuspend<TdApi.Chats>(TdApi.SearchChats("Nexa", 100)) }.getOrNull()
-            val chatIdsList = if (searchResult != null && searchResult.chatIds.isNotEmpty()) {
-                searchResult.chatIds.toList()
-            } else {
-                runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
-                val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
-                chats.chatIds.toList()
-            }
+            val chatIdsList = loadAllMainChatIds(maxChats = 500, includeNexaSearch = true)
             val semaphore = Semaphore(15)
             val discovered = coroutineScope {
                 chatIdsList.map { chatId ->

@@ -11,6 +11,7 @@ import com.hmashik.nexacloud.data.local.LoginActivityEntity
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.local.TelegramAccountDao
 import com.hmashik.nexacloud.data.local.toDomain
+import com.hmashik.nexacloud.data.repository.AccountSessionIsolationManager
 import com.hmashik.nexacloud.data.repository.DeviceRepository
 import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
 import com.hmashik.nexacloud.data.repository.FileRepository
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,7 +96,8 @@ class SettingsViewModel @Inject constructor(
     private val telegramDownloadService: TelegramDownloadService,
     private val syncRepository: SyncRepository,
     private val biometricAuthHelper: BiometricAuthHelper,
-    private val feedbackController: NexaFeedbackController
+    private val feedbackController: NexaFeedbackController,
+    private val accountSessionIsolationManager: AccountSessionIsolationManager
 ) : ViewModel() {
 
     private val cacheBreakdownFlow = MutableStateFlow(StorageCacheBreakdown())
@@ -200,6 +203,14 @@ class SettingsViewModel @Inject constructor(
 
     fun switchTelegramAccount(account: TelegramAccountInfo) {
         viewModelScope.launch {
+            val previousAccountId = tdLibClientManager.currentUser.value?.id
+                ?: preferencesDataStore.preferencesFlow.first().activeTelegramAccountId
+            accountSessionIsolationManager.switchToAccountCatalog(
+                targetAccountId = account.accountId,
+                previousAccountIdHint = previousAccountId
+            )
+            destinationChatsFlow.value = emptyList()
+            destinationErrorFlow.value = null
             telegramAccountDao.setActiveAccount(account.accountId)
             preferencesDataStore.setActiveTelegramAccountId(account.accountId)
             telegramAuthManager.switchAccountDirectory(account.dbDirectoryName)
@@ -215,6 +226,7 @@ class SettingsViewModel @Inject constructor(
             }
             telegramAccountDao.deleteAccount(account.accountId)
             tdLibClientManager.deleteAccountFiles(account.dbDirectoryName)
+            accountSessionIsolationManager.deleteAccountSnapshot(account.accountId)
             feedbackController.showInfoToast("Removed ${account.fullName}")
         }
     }
@@ -525,7 +537,7 @@ class SettingsViewModel @Inject constructor(
                 mediaIndexed = imgs.size + vids.size + auds.size
 
                 if (uiState.value.telegramUser != null) {
-                    val syncStats = fileRepository.performFolderAwareCloudSync(limitPerChat = 80)
+                    val syncStats = fileRepository.performFolderAwareCloudSync(limitPerChat = 0)
                     cloudAdded = syncStats.newFilesDiscovered
                 }
                 syncRepository.triggerManualSync()

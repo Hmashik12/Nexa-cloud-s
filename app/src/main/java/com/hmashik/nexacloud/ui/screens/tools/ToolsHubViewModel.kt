@@ -1,5 +1,6 @@
 package com.hmashik.nexacloud.ui.screens.tools
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,12 +17,20 @@ import com.hmashik.nexacloud.domain.model.DownloadTask
 import com.hmashik.nexacloud.domain.model.DuplicateGroup
 import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.InstalledAppInfo
+import com.hmashik.nexacloud.domain.model.TransferStatus
 import com.hmashik.nexacloud.domain.model.UploadTask
 import com.hmashik.nexacloud.domain.model.UserPreferences
 import com.hmashik.nexacloud.domain.model.ViewMode
+import com.hmashik.nexacloud.telegram.client.TdLibClientManager
+import com.hmashik.nexacloud.telegram.upload.TransferDiagnosticsLogger
 import com.hmashik.nexacloud.ui.components.NexaFeedbackController
+import com.hmashik.nexacloud.ui.components.SpeedHistoryTracker
+import com.hmashik.nexacloud.ui.components.ThroughputSample
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,13 +42,24 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
 
+data class DiagnosticLogStats(
+    val transitionCount: Int,
+    val failureSnapshotCount: Int,
+    val tdlibLogCount: Int,
+    val uploadTaskCount: Int,
+    val downloadTaskCount: Int
+)
+
 @HiltViewModel
 class ToolsHubViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val deviceStorageRepository: DeviceStorageRepository,
     private val fileRepository: FileRepository,
     private val transferRepository: TransferRepository,
     private val preferencesDataStore: PreferencesDataStore,
-    private val feedbackController: NexaFeedbackController
+    private val feedbackController: NexaFeedbackController,
+    private val tdLibClientManager: TdLibClientManager,
+    private val diagnosticsLogger: TransferDiagnosticsLogger
 ) : ViewModel() {
 
     private val _deviceBreakdown = MutableStateFlow(DeviceStorageBreakdown())
@@ -90,8 +110,30 @@ class ToolsHubViewModel @Inject constructor(
     private val _selectedBinKeys = MutableStateFlow<Set<String>>(emptySet())
     val selectedBinKeys: StateFlow<Set<String>> = _selectedBinKeys.asStateFlow()
 
+    private val speedTracker = SpeedHistoryTracker(maxSamples = 30)
+    private val _throughputHistory = MutableStateFlow<List<ThroughputSample>>(emptyList())
+    val throughputHistory: StateFlow<List<ThroughputSample>> = _throughputHistory.asStateFlow()
+
     init {
         refreshStorageBreakdown()
+        viewModelScope.launch {
+            while (isActive) {
+                val upSpeed = uploadTasks.value
+                    .filter { it.status == TransferStatus.RUNNING }
+                    .sumOf { it.bytesPerSecond }
+                val dlSpeed = downloadTasks.value
+                    .filter { it.status == TransferStatus.RUNNING }
+                    .sumOf { it.bytesPerSecond }
+                _throughputHistory.value = speedTracker.append(
+                    ThroughputSample(
+                        timestampMs = System.currentTimeMillis(),
+                        uploadBytesPerSec = upSpeed,
+                        downloadBytesPerSec = dlSpeed
+                    )
+                )
+                delay(1000L)
+            }
+        }
     }
 
     fun hasAllFilesAccess(): Boolean = deviceStorageRepository.hasAllFilesAccess()
@@ -316,6 +358,18 @@ class ToolsHubViewModel @Inject constructor(
             feedbackController.showInfoToast(
                 if (enabled) "Uploads restricted to Wi-Fi only" else "Mobile & Wi-Fi uploads allowed"
             )
+        }
+    }
+
+    fun setMaxConcurrentUploads(limit: Int) {
+        viewModelScope.launch {
+            preferencesDataStore.setMaxConcurrentUploads(limit.coerceIn(1, 30))
+        }
+    }
+
+    fun setMaxConcurrentDownloads(limit: Int) {
+        viewModelScope.launch {
+            preferencesDataStore.setMaxConcurrentDownloads(limit.coerceIn(1, 30))
         }
     }
 
@@ -783,6 +837,63 @@ class ToolsHubViewModel @Inject constructor(
         viewModelScope.launch {
             transferRepository.clearAllDownloads()
             feedbackController.showInfoToast("Cleared all downloads")
+        }
+    }
+
+    fun getDiagnosticLogStats(): DiagnosticLogStats = DiagnosticLogStats(
+        transitionCount = diagnosticsLogger.getTransitionsSnapshot().size,
+        failureSnapshotCount = diagnosticsLogger.getFailureSnapshots().size,
+        tdlibLogCount = tdLibClientManager.getRecentTdLibDiagnosticLogs().size,
+        uploadTaskCount = uploadTasks.value.size,
+        downloadTaskCount = downloadTasks.value.size
+    )
+
+    fun buildDiagnosticReportText(): String {
+        val prefsSnapshot = preferences.value
+        val connName = tdLibClientManager.connectionStatus.value::class.simpleName ?: "Unknown"
+        return diagnosticsLogger.buildReport(
+            uploads = uploadTasks.value,
+            downloads = downloadTasks.value,
+            tdlibLogs = tdLibClientManager.getRecentTdLibDiagnosticLogs(),
+            connectionStatus = connName,
+            wifiOnlyUploads = prefsSnapshot.wifiOnlyUploads,
+            maxConcurrentUploads = prefsSnapshot.maxConcurrentUploads,
+            maxConcurrentDownloads = prefsSnapshot.maxConcurrentDownloads
+        )
+    }
+
+    fun exportDiagnosticLogsToUri(uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val reportText = buildDiagnosticReportText()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                        writer.write(reportText)
+                    } ?: error("Unable to open destination file for writing.")
+                }
+            }.onSuccess {
+                feedbackController.showSuccessToast("Diagnostic log exported as .txt")
+            }.onFailure { err ->
+                feedbackController.showErrorToast(err.localizedMessage ?: "Failed to export diagnostic logs.")
+            }
+        }
+    }
+
+    fun prepareDiagnosticLogsShareFile(onReady: (File) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                val reportText = buildDiagnosticReportText()
+                withContext(Dispatchers.IO) {
+                    val shareDir = File(context.cacheDir, "shared").apply { mkdirs() }
+                    val file = File(shareDir, "nexacloud_diagnostics_${System.currentTimeMillis()}.txt")
+                    file.writeText(reportText, Charsets.UTF_8)
+                    file
+                }
+            }.onSuccess { file ->
+                onReady(file)
+            }.onFailure { err ->
+                feedbackController.showErrorToast(err.localizedMessage ?: "Failed to prepare diagnostic log file.")
+            }
         }
     }
 }

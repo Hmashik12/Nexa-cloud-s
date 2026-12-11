@@ -208,10 +208,14 @@ class MediaUploadBrowserViewModel @Inject constructor(
 
     private val uploadedSignaturesFlow = combine(
         fileRepository.observeActiveVisibleFiles(),
-        fileRepository.observeHiddenFiles()
-    ) { visible, hidden ->
+        fileRepository.observeHiddenFiles(),
+        _targetFolderId
+    ) { visible, hidden, targetFolder ->
         (visible + hidden)
-            .filter { it.telegramMessageId != 0L && it.uploadStatus.equals("UPLOADED", ignoreCase = true) }
+            .filter {
+                it.folderId == targetFolder &&
+                    (it.telegramMessageId != 0L || it.uploadStatus.equals("UPLOADED", ignoreCase = true))
+            }
             .flatMap { f ->
                 listOf(
                     Pair(f.displayName.lowercase(Locale.ROOT), f.sizeBytes),
@@ -612,7 +616,7 @@ class MediaUploadBrowserViewModel @Inject constructor(
 
     fun uploadSelected(onEnqueued: () -> Unit) {
         val folderId = _targetFolderId.value
-        val skipDupes = _hideUploaded.value
+        val skipDupes = true
         if (_browserMode.value == UploadBrowserMode.GALLERY) {
             val pool = _mediaItems.value + _categoryItemsMap.value.values.flatten()
             val selected = pool.filter { it.id in _selectedIds.value }.distinctBy { it.id }
@@ -622,7 +626,7 @@ class MediaUploadBrowserViewModel @Inject constructor(
                 if (showModal) {
                     feedbackController.showOperationProgress(
                         title = "Preparing Uploads",
-                        subject = "Staging files",
+                        subject = "Checking direct files",
                         processedItems = 0,
                         totalItems = selected.size,
                         currentItemName = "Preparing ${selected.size} file(s)…"
@@ -640,22 +644,27 @@ class MediaUploadBrowserViewModel @Inject constructor(
                     for (item in selected) {
                         val installedApp = _installedAppsByItemId[item.id]
                         if (installedApp != null) {
-                            val isDup = skipDupes && Pair(item.displayName.lowercase(Locale.ROOT), item.sizeBytes) in uploadedSigs
+                            val isDup = Pair(item.displayName.lowercase(Locale.ROOT), item.sizeBytes) in uploadedSigs
                             if (!isDup) {
                                 deviceStorageRepository.prepareApkForSharing(installedApp)
                                     .onSuccess { stagedApk ->
                                         transferRepository.enqueueUploadLocalFile(stagedApk, folderId)
                                             .onSuccess { totalQueued++ }
-                                            .onFailure { lastError = it }
+                                            .onFailure { err ->
+                                                if (err !is com.hmashik.nexacloud.data.repository.DuplicateFileInFolderException) {
+                                                    lastError = err
+                                                }
+                                            }
                                     }
                                     .onFailure { lastError = it }
                             }
-                        } else if (item.contentUri.scheme == "content") {
-                            contentUris += item.contentUri
                         } else {
-                            val file = File(item.path)
-                            if (file.exists() && file.isFile && file.length() > 0L) {
-                                localFiles += file
+                            val directFile = item.path.takeIf { it.isNotBlank() }?.let { File(it) }
+                                ?.takeIf { it.exists() && it.isFile && it.canRead() && it.length() > 0L }
+                            if (directFile != null) {
+                                localFiles += directFile
+                            } else if (item.contentUri.scheme == "content") {
+                                contentUris += item.contentUri
                             }
                         }
                     }
@@ -664,10 +673,10 @@ class MediaUploadBrowserViewModel @Inject constructor(
                         if (showModal) {
                             feedbackController.showOperationProgress(
                                 title = "Preparing Uploads",
-                                subject = "Staging media",
+                                subject = "Checking media",
                                 processedItems = totalQueued.coerceAtMost(selected.size),
                                 totalItems = selected.size,
-                                currentItemName = "Staging ${contentUris.size} item(s)…"
+                                currentItemName = "Preparing ${contentUris.size} item(s)…"
                             )
                         }
                         transferRepository.enqueueUploads(
@@ -682,10 +691,10 @@ class MediaUploadBrowserViewModel @Inject constructor(
                         if (showModal) {
                             feedbackController.showOperationProgress(
                                 title = "Preparing Uploads",
-                                subject = "Staging files",
+                                subject = "Checking direct files",
                                 processedItems = totalQueued.coerceAtMost(selected.size),
                                 totalItems = selected.size,
-                                currentItemName = "Staging ${localFiles.size} file(s)…"
+                                currentItemName = "Preparing ${localFiles.size} file(s)…"
                             )
                         }
                         transferRepository.enqueueLocalEntriesUpload(
@@ -700,13 +709,19 @@ class MediaUploadBrowserViewModel @Inject constructor(
                 }
 
                 _selectedIds.value = emptySet()
+                val skippedCount = (selected.size - totalQueued).coerceAtLeast(0)
                 if (totalQueued > 0) {
-                    feedbackController.showSuccessToast("Uploading $totalQueued file(s) to Telegram Cloud")
+                    val msg = if (skippedCount > 0) {
+                        "Uploading $totalQueued file(s) ($skippedCount duplicate(s) in folder skipped)"
+                    } else {
+                        "Uploading $totalQueued file(s) to Telegram Cloud"
+                    }
+                    feedbackController.showSuccessToast(msg)
                     onEnqueued()
                 } else if (lastError != null) {
                     feedbackController.showErrorToast(lastError?.localizedMessage ?: "Failed to queue uploads.")
                 } else {
-                    feedbackController.showInfoToast("All selected files were already uploaded or empty.")
+                    feedbackController.showInfoToast("Skipped: selected file(s) already exist in this folder.")
                 }
             }
         } else {
@@ -811,7 +826,7 @@ class MediaUploadBrowserViewModel @Inject constructor(
                 } else if (lastError != null) {
                     feedbackController.showErrorToast(lastError?.localizedMessage ?: "Failed to queue uploads.")
                 } else {
-                    feedbackController.showInfoToast("No non-empty un-uploaded files found in selection.")
+                    feedbackController.showInfoToast("No non-duplicate files found to upload in this folder.")
                 }
             }
         }
