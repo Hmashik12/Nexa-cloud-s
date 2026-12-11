@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.hmashik.nexacloud.firebase.sync.SyncRepository
+import com.hmashik.nexacloud.data.repository.SyncRepository
 import com.hmashik.nexacloud.utils.NotificationHelper
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject

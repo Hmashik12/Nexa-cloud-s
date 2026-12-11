@@ -18,11 +18,10 @@ import androidx.room.RoomDatabase
         LinkedChatEntity::class,
         AutomationRuleEntity::class,
         LoginActivityEntity::class,
-        PersonAlbumEntity::class,
         VaultFolderEntity::class,
         VaultItemEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class NexaCloudDatabase : RoomDatabase() {
@@ -38,6 +37,5 @@ abstract class NexaCloudDatabase : RoomDatabase() {
     abstract fun linkedChatDao(): LinkedChatDao
     abstract fun automationRuleDao(): AutomationRuleDao
     abstract fun loginActivityDao(): LoginActivityDao
-    abstract fun personAlbumDao(): PersonAlbumDao
     abstract fun vaultDao(): VaultDao
 }

@@ -1,6 +1,5 @@
 package com.hmashik.nexacloud.ui.screens.settings
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -29,10 +28,7 @@ import com.hmashik.nexacloud.domain.model.TelegramAccountInfo
 import com.hmashik.nexacloud.domain.model.ThemeMode
 import com.hmashik.nexacloud.domain.model.UserPreferences
 import com.hmashik.nexacloud.domain.model.ViewMode
-import com.hmashik.nexacloud.firebase.auth.FirebaseAuthManager
-import com.hmashik.nexacloud.firebase.auth.FirebaseAuthUiState
-import com.hmashik.nexacloud.firebase.auth.FirebaseUserProfile
-import com.hmashik.nexacloud.firebase.sync.SyncRepository
+import com.hmashik.nexacloud.data.repository.SyncRepository
 import com.hmashik.nexacloud.security.BiometricAuthHelper
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthManager
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthStep
@@ -58,8 +54,8 @@ import javax.inject.Inject
 
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
-    val firebaseUser: FirebaseUserProfile? = null,
     val telegramUser: TelegramUserProfile? = null,
+    val telegramProfilePhotoPath: String? = null,
     val telegramAccounts: List<TelegramAccountInfo> = emptyList(),
     val devices: List<DeviceInfo> = emptyList(),
     val syncState: SyncState = SyncState.IDLE,
@@ -67,8 +63,6 @@ data class SettingsUiState(
     val offlineDownloadsSizeBytes: Long = 0L,
     val cacheBreakdown: StorageCacheBreakdown = StorageCacheBreakdown(),
     val biometricSupported: Boolean = false,
-    val hasGoogleOAuthConfigured: Boolean = false,
-    val isConnectingGmail: Boolean = false,
     val isRebuildingIndex: Boolean = false,
     val deviceModelLabel: String = "${Build.MANUFACTURER} ${Build.MODEL}",
     val activeTransfersCount: Int = 0,
@@ -89,7 +83,6 @@ private data class DestinationPickerState(
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferencesDataStore: PreferencesDataStore,
-    private val firebaseAuthManager: FirebaseAuthManager,
     private val telegramAuthManager: TelegramAuthManager,
     private val tdLibClientManager: TdLibClientManager,
     private val telegramAccountDao: TelegramAccountDao,
@@ -105,7 +98,6 @@ class SettingsViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val cacheBreakdownFlow = MutableStateFlow(StorageCacheBreakdown())
-    private val isConnectingGmail = MutableStateFlow(false)
     private val isRebuildingIndex = MutableStateFlow(false)
     private val destinationChatsFlow = MutableStateFlow<List<StorageDestinationChat>>(emptyList())
     private val isLoadingDestinationsFlow = MutableStateFlow(false)
@@ -127,35 +119,33 @@ class SettingsViewModel @Inject constructor(
 
     val uiState: StateFlow<SettingsUiState> = combine(
         preferencesDataStore.preferencesFlow,
-        firebaseAuthManager.authStateFlow,
         telegramAuthManager.authStep,
         telegramAccountDao.observeAccounts(),
         deviceRepository.observeDevices(),
         syncRepository.syncState,
         cacheBreakdownFlow,
-        isConnectingGmail,
         isRebuildingIndex,
         transferRepository.observeActiveTransferCount(),
-        destinationPickerStateFlow
+        destinationPickerStateFlow,
+        tdLibClientManager.profilePhotoPath
     ) { arr ->
         val prefs = arr[0] as UserPreferences
-        val fbState = arr[1] as FirebaseAuthUiState
-        val tgStep = arr[2] as TelegramAuthStep
+        val tgStep = arr[1] as TelegramAuthStep
         @Suppress("UNCHECKED_CAST")
-        val tgAccounts = (arr[3] as List<com.hmashik.nexacloud.data.local.TelegramAccountEntity>).map { it.toDomain() }
+        val tgAccounts = (arr[2] as List<com.hmashik.nexacloud.data.local.TelegramAccountEntity>).map { it.toDomain() }
         @Suppress("UNCHECKED_CAST")
-        val devices = arr[4] as List<DeviceInfo>
-        val syncState = arr[5] as SyncState
-        val breakdown = arr[6] as StorageCacheBreakdown
-        val connecting = arr[7] as Boolean
-        val rebuilding = arr[8] as Boolean
-        val activeTransfers = (arr[9] as? Int) ?: 0
-        val destState = arr[10] as DestinationPickerState
+        val devices = arr[3] as List<DeviceInfo>
+        val syncState = arr[4] as SyncState
+        val breakdown = arr[5] as StorageCacheBreakdown
+        val rebuilding = arr[6] as Boolean
+        val activeTransfers = (arr[7] as? Int) ?: 0
+        val destState = arr[8] as DestinationPickerState
+        val tgPhotoPath = arr[9] as? String
 
         SettingsUiState(
             preferences = prefs,
-            firebaseUser = (fbState as? FirebaseAuthUiState.Authenticated)?.user,
             telegramUser = (tgStep as? TelegramAuthStep.Ready)?.profile,
+            telegramProfilePhotoPath = tgPhotoPath,
             telegramAccounts = tgAccounts,
             devices = devices,
             syncState = syncState,
@@ -163,8 +153,6 @@ class SettingsViewModel @Inject constructor(
             offlineDownloadsSizeBytes = breakdown.offlineCloudBytes,
             cacheBreakdown = breakdown,
             biometricSupported = biometricAuthHelper.isBiometricOrDeviceCredentialAvailable(),
-            hasGoogleOAuthConfigured = firebaseAuthManager.hasGoogleOAuthConfigured(),
-            isConnectingGmail = connecting,
             isRebuildingIndex = rebuilding,
             activeTransfersCount = activeTransfers,
             destinationChats = destState.chats,
@@ -174,24 +162,14 @@ class SettingsViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SettingsUiState())
 
-    fun connectGmailWithGoogle(activity: Activity) {
+    fun setImgbbApiKey(apiKey: String) {
         viewModelScope.launch {
-            isConnectingGmail.value = true
-            firebaseAuthManager.signInWithGoogle(activity)
-                .onSuccess { profile ->
-                    recordLoginActivity("Google Sign-In", profile.email, "Success", false)
-                    syncRepository.triggerManualSync()
-                    feedbackController.showSuccessDialog(
-                        title = "Google Account Connected",
-                        message = "Signed in as ${profile.email}. Your NexaCloud metadata and synced folders will automatically sync across devices."
-                    )
-                }
-                .onFailure { err ->
-                    val msg = err.localizedMessage.orEmpty().ifBlank { "Google sign-in failed." }
-                    recordLoginActivity("Google Sign-In", "Credential Manager", "Failed: $msg", false)
-                    feedbackController.showErrorToast(msg)
-                }
-            isConnectingGmail.value = false
+            preferencesDataStore.setImgbbApiKey(apiKey)
+            val trimmed = apiKey.trim()
+            feedbackController.showSuccessToast(
+                if (trimmed.isEmpty()) "ImgBB API key cleared."
+                else "ImgBB API key saved."
+            )
         }
     }
 
@@ -226,6 +204,18 @@ class SettingsViewModel @Inject constructor(
             preferencesDataStore.setActiveTelegramAccountId(account.accountId)
             telegramAuthManager.switchAccountDirectory(account.dbDirectoryName)
             feedbackController.showInfoToast("Switched to ${account.fullName}")
+        }
+    }
+
+    fun removeTelegramAccount(account: TelegramAccountInfo) {
+        viewModelScope.launch {
+            if (account.isActive) {
+                feedbackController.showErrorToast("Cannot remove active account. Switch to another account first.")
+                return@launch
+            }
+            telegramAccountDao.deleteAccount(account.accountId)
+            tdLibClientManager.deleteAccountFiles(account.dbDirectoryName)
+            feedbackController.showInfoToast("Removed ${account.fullName}")
         }
     }
 
@@ -300,21 +290,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun signOutFirebase() {
-        feedbackController.showAlertDialog(
-            title = "Disconnect Gmail Sync?",
-            message = "Your Telegram cloud files stay safe in Telegram Cloud. Reconnect the same Gmail later to resume Firebase sync.",
-            confirmLabel = "Disconnect",
-            isDestructive = true,
-            onConfirm = {
-                viewModelScope.launch {
-                    firebaseAuthManager.signOut()
-                    feedbackController.showInfoToast("Gmail sync disconnected.")
-                }
-            }
-        )
-    }
-
     fun logoutTelegram() {
         feedbackController.showAlertDialog(
             title = "Disconnect Telegram Account?",
@@ -351,7 +326,15 @@ class SettingsViewModel @Inject constructor(
     }
 
     suspend fun persistAppUiStyle(styleId: String) {
-        preferencesDataStore.setAppUiStyle(styleId)
+        withContext(kotlinx.coroutines.NonCancellable) {
+            preferencesDataStore.setAppUiStyle(styleId)
+        }
+    }
+
+    suspend fun persistAppIconPack(packId: String) {
+        withContext(kotlinx.coroutines.NonCancellable) {
+            preferencesDataStore.setAppIconPackId(packId)
+        }
     }
 
     fun setAppIconPack(packId: String) {
@@ -480,10 +463,6 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferencesDataStore.setMaxConcurrentDownloads(limit) }
     }
 
-    fun setPeopleAlbumsEnabled(enabled: Boolean) {
-        viewModelScope.launch { preferencesDataStore.setPeopleAlbumsEnabled(enabled) }
-    }
-
     fun assignSyncFolder(uri: Uri) {
         viewModelScope.launch {
             runCatching {
@@ -549,9 +528,7 @@ class SettingsViewModel @Inject constructor(
                     val syncStats = fileRepository.performFolderAwareCloudSync(limitPerChat = 80)
                     cloudAdded = syncStats.newFilesDiscovered
                 }
-                if (uiState.value.firebaseUser != null) {
-                    syncRepository.triggerManualSync()
-                }
+                syncRepository.triggerManualSync()
                 refreshStorageMetrics()
             }.onSuccess {
                 feedbackController.showSuccessDialog(
@@ -566,21 +543,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun triggerSyncNow() {
-        if (uiState.value.firebaseUser == null) {
-            feedbackController.showInfoToast("Connect a Gmail account above to sync across devices.")
-            return
-        }
         viewModelScope.launch {
             syncRepository.triggerManualSync()
-            feedbackController.showSuccessToast("Firebase metadata sync complete.")
-        }
-    }
-
-    fun revokeDevice(deviceId: String) {
-        viewModelScope.launch {
-            deviceRepository.revokeDevice(deviceId)
-                .onSuccess { feedbackController.showSuccessToast("Device access revoked in Firebase.") }
-                .onFailure { feedbackController.showErrorToast(it.localizedMessage ?: "Failed to revoke device.") }
+            feedbackController.showSuccessToast("Metadata index synced.")
         }
     }
 

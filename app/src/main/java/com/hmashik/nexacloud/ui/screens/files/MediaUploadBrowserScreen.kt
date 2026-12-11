@@ -1,11 +1,11 @@
 package com.hmashik.nexacloud.ui.screens.files
 
 import android.Manifest
-import android.content.ContentUris
-import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -44,8 +44,10 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.PermMedia
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Visibility
@@ -59,7 +61,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,403 +72,89 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import coil.compose.rememberAsyncImagePainter
-import com.hmashik.nexacloud.data.local.PreferencesDataStore
-import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
-import com.hmashik.nexacloud.data.repository.FileRepository
-import com.hmashik.nexacloud.data.repository.TransferRepository
 import com.hmashik.nexacloud.domain.model.CloudFile
-import com.hmashik.nexacloud.domain.model.CloudFolder
+import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.ViewMode
+import com.hmashik.nexacloud.ui.components.AppIconSlot
+import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.MoveDestinationDialog
 import com.hmashik.nexacloud.ui.components.NexaEmptyState
-import com.hmashik.nexacloud.ui.components.NexaFeedbackController
 import com.hmashik.nexacloud.ui.components.ViewModeSelectorButton
-import com.hmashik.nexacloud.ui.theme.NexaObsidian
+import com.hmashik.nexacloud.ui.components.appIcon
 import com.hmashik.nexacloud.ui.theme.NexaSuccess
 import com.hmashik.nexacloud.ui.theme.NexaTelegramBlue
 import com.hmashik.nexacloud.utils.FileUtils
-import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
-import javax.inject.Inject
-
-enum class MediaBrowserFilter(val label: String) {
-    ALL("All"),
-    PHOTOS("Photos"),
-    VIDEOS("Videos"),
-    ALBUMS("Albums")
-}
-
-data class DeviceGalleryMediaItem(
-    val id: Long,
-    val contentUri: Uri,
-    val path: String,
-    val displayName: String,
-    val mimeType: String,
-    val sizeBytes: Long,
-    val modifiedMillis: Long,
-    val bucketName: String,
-    val durationMs: Long,
-    val isVideo: Boolean
-)
-
-data class MediaUploadBrowserUiState(
-    val hasPermission: Boolean = false,
-    val isLoading: Boolean = true,
-    val items: List<DeviceGalleryMediaItem> = emptyList(),
-    val uploadedSignatures: Set<Pair<String, Long>> = emptySet(),
-    val filter: MediaBrowserFilter = MediaBrowserFilter.ALL,
-    val selectedBucket: String = "All",
-    val hideUploaded: Boolean = false,
-    val viewMode: ViewMode = ViewMode.GRID,
-    val selectedIds: Set<Long> = emptySet(),
-    val targetFolderId: String = CloudFile.ROOT_FOLDER_ID,
-    val folders: List<CloudFolder> = emptyList()
-) {
-    val buckets: List<String>
-        get() {
-            val priority = listOf("Camera", "Screenshots", "Downloads")
-            val discovered = items.map { it.bucketName }.filter { it.isNotBlank() }.distinct()
-            val ordered = priority.filter { p -> discovered.any { it.equals(p, ignoreCase = true) } } +
-                discovered.filter { d -> priority.none { it.equals(d, ignoreCase = true) } }.sorted()
-            return listOf("All") + ordered
-        }
-
-    val visibleItems: List<DeviceGalleryMediaItem>
-        get() = items.filter { item ->
-            val matchesFilter = when (filter) {
-                MediaBrowserFilter.ALL -> true
-                MediaBrowserFilter.PHOTOS -> !item.isVideo
-                MediaBrowserFilter.VIDEOS -> item.isVideo
-                MediaBrowserFilter.ALBUMS -> true
-            }
-            val matchesBucket = selectedBucket == "All" || item.bucketName.equals(selectedBucket, ignoreCase = true)
-            val isUploaded = Pair(item.displayName.lowercase(), item.sizeBytes) in uploadedSignatures
-            val matchesHideUploaded = !hideUploaded || !isUploaded
-            matchesFilter && matchesBucket && matchesHideUploaded
-        }
-
-    fun isItemUploaded(item: DeviceGalleryMediaItem): Boolean =
-        Pair(item.displayName.lowercase(), item.sizeBytes) in uploadedSignatures
-}
-
-@HiltViewModel
-class MediaUploadBrowserViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val deviceStorageRepository: DeviceStorageRepository,
-    fileRepository: FileRepository,
-    private val transferRepository: TransferRepository,
-    private val preferencesDataStore: PreferencesDataStore,
-    private val feedbackController: NexaFeedbackController
-) : ViewModel() {
-
-    private val _hasPermission = MutableStateFlow(deviceStorageRepository.hasMediaPermissions())
-    private val _isLoading = MutableStateFlow(true)
-    private val _mediaItems = MutableStateFlow<List<DeviceGalleryMediaItem>>(emptyList())
-    private val _filter = MutableStateFlow(MediaBrowserFilter.ALL)
-    private val _selectedBucket = MutableStateFlow("All")
-    private val _hideUploaded = MutableStateFlow(false)
-    private val _selectedIds = MutableStateFlow<Set<Long>>(emptySet())
-    private val _targetFolderId = MutableStateFlow(CloudFile.ROOT_FOLDER_ID)
-
-    private val uploadedSignaturesFlow = combine(
-        fileRepository.observeActiveVisibleFiles(),
-        fileRepository.observeHiddenFiles()
-    ) { visible, hidden ->
-        (visible + hidden)
-            .map { Pair(it.displayName.lowercase(), it.sizeBytes) }
-            .toSet()
-    }
-
-    private val filterControlFlow = combine(
-        _filter,
-        _selectedBucket,
-        _hideUploaded,
-        _selectedIds,
-        _targetFolderId
-    ) { filter, bucket, hideUp, selIds, targetId ->
-        FilterControlTuple(filter, bucket, hideUp, selIds, targetId)
-    }
-
-    val uiState: StateFlow<MediaUploadBrowserUiState> = combine(
-        _hasPermission,
-        _isLoading,
-        _mediaItems,
-        uploadedSignaturesFlow,
-        preferencesDataStore.preferencesFlow,
-        fileRepository.observeAllFolders(),
-        filterControlFlow
-    ) { arr ->
-        val hasPerm = arr[0] as Boolean
-        val loading = arr[1] as Boolean
-        @Suppress("UNCHECKED_CAST")
-        val items = arr[2] as List<DeviceGalleryMediaItem>
-        @Suppress("UNCHECKED_CAST")
-        val signatures = arr[3] as Set<Pair<String, Long>>
-        val prefs = arr[4] as com.hmashik.nexacloud.domain.model.UserPreferences
-        @Suppress("UNCHECKED_CAST")
-        val folders = arr[5] as List<CloudFolder>
-        val ctrl = arr[6] as FilterControlTuple
-
-        MediaUploadBrowserUiState(
-            hasPermission = hasPerm,
-            isLoading = loading,
-            items = items,
-            uploadedSignatures = signatures,
-            filter = ctrl.filter,
-            selectedBucket = ctrl.bucket,
-            hideUploaded = ctrl.hideUploaded,
-            viewMode = prefs.defaultViewMode,
-            selectedIds = ctrl.selectedIds,
-            targetFolderId = ctrl.targetFolderId,
-            folders = folders
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MediaUploadBrowserUiState())
-
-    init {
-        refresh()
-    }
-
-    fun setInitialTargetFolder(folderId: String) {
-        if (folderId.isNotBlank()) _targetFolderId.value = folderId
-    }
-
-    fun setTargetFolder(folderId: String) {
-        _targetFolderId.value = folderId
-    }
-
-    fun setFilter(filter: MediaBrowserFilter) {
-        _filter.value = filter
-    }
-
-    fun setBucket(bucket: String) {
-        _selectedBucket.value = bucket
-    }
-
-    fun toggleHideUploaded() {
-        val next = !_hideUploaded.value
-        _hideUploaded.value = next
-        if (next) {
-            val uploaded = uiState.value.uploadedSignatures
-            val remaining = _selectedIds.value.filter { id ->
-                val item = _mediaItems.value.firstOrNull { it.id == id }
-                item == null || Pair(item.displayName.lowercase(), item.sizeBytes) !in uploaded
-            }.toSet()
-            _selectedIds.value = remaining
-        }
-    }
-
-    fun setViewMode(mode: ViewMode) {
-        viewModelScope.launch { preferencesDataStore.setDefaultViewMode(mode) }
-    }
-
-    fun toggleSelect(id: Long) {
-        val current = _selectedIds.value.toMutableSet()
-        if (!current.add(id)) current.remove(id)
-        _selectedIds.value = current
-    }
-
-    fun selectAllVisible() {
-        val visibleIds = uiState.value.visibleItems.map { it.id }.toSet()
-        _selectedIds.value = if (_selectedIds.value.containsAll(visibleIds) && visibleIds.isNotEmpty()) {
-            emptySet()
-        } else {
-            visibleIds
-        }
-    }
-
-    fun clearSelection() {
-        _selectedIds.value = emptySet()
-    }
-
-    fun refresh() {
-        val granted = deviceStorageRepository.hasMediaPermissions()
-        _hasPermission.value = granted
-        if (!granted) {
-            _isLoading.value = false
-            return
-        }
-        viewModelScope.launch {
-            _isLoading.value = true
-            _mediaItems.value = queryPhotosAndVideos()
-            _isLoading.value = false
-        }
-    }
-
-    fun uploadSelected(onEnqueued: () -> Unit) {
-        val selected = _mediaItems.value.filter { it.id in _selectedIds.value }
-        if (selected.isEmpty()) return
-        val folderId = _targetFolderId.value
-        viewModelScope.launch {
-            feedbackController.showUploadingToast("Preparing ${selected.size} media file(s)…", 0)
-            val result = transferRepository.enqueueUploads(selected.map { it.contentUri }, folderId)
-            result.onSuccess { tasks ->
-                _selectedIds.value = emptySet()
-                feedbackController.showSuccessToast("Uploading ${tasks.size} photo/video file(s) to Telegram Cloud")
-                onEnqueued()
-            }.onFailure { err ->
-                feedbackController.showErrorToast(err.localizedMessage ?: "Failed to queue media uploads.")
-            }
-        }
-    }
-
-    private suspend fun queryPhotosAndVideos(): List<DeviceGalleryMediaItem> = withContext(Dispatchers.IO) {
-        val out = mutableListOf<DeviceGalleryMediaItem>()
-        val imgProjection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.DATA,
-            MediaStore.Images.Media.SIZE,
-            MediaStore.Images.Media.DATE_MODIFIED,
-            MediaStore.Images.Media.MIME_TYPE,
-            MediaStore.Images.Media.BUCKET_DISPLAY_NAME
-        )
-        runCatching {
-            context.contentResolver.query(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                imgProjection,
-                null,
-                null,
-                "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
-            )?.use { cursor ->
-                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameIdx = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
-                val dataIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATA)
-                val sizeIdx = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
-                val dateIdx = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
-                val mimeIdx = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
-                val bucketIdx = cursor.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-                while (cursor.moveToNext() && out.size < 1200) {
-                    val id = cursor.getLong(idIdx)
-                    val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
-                    val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null) ?: "photo_$id.jpg"
-                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
-                    val modified = (if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L) * 1000L
-                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null) ?: "image/*"
-                    val bucket = (if (bucketIdx >= 0) cursor.getString(bucketIdx) else null) ?: "Gallery"
-                    val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-                    out += DeviceGalleryMediaItem(
-                        id = id,
-                        contentUri = uri,
-                        path = path,
-                        displayName = name,
-                        mimeType = mime,
-                        sizeBytes = size,
-                        modifiedMillis = modified,
-                        bucketName = bucket,
-                        durationMs = 0L,
-                        isVideo = false
-                    )
-                }
-            }
-        }
-
-        val vidProjection = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.DATA,
-            MediaStore.Video.Media.SIZE,
-            MediaStore.Video.Media.DATE_MODIFIED,
-            MediaStore.Video.Media.MIME_TYPE,
-            MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
-            MediaStore.Video.Media.DURATION
-        )
-        runCatching {
-            context.contentResolver.query(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                vidProjection,
-                null,
-                null,
-                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
-            )?.use { cursor ->
-                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-                val nameIdx = cursor.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
-                val dataIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
-                val sizeIdx = cursor.getColumnIndex(MediaStore.Video.Media.SIZE)
-                val dateIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
-                val mimeIdx = cursor.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
-                val bucketIdx = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
-                val durIdx = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
-                while (cursor.moveToNext() && out.size < 2000) {
-                    val id = cursor.getLong(idIdx)
-                    val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
-                    val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null) ?: "video_$id.mp4"
-                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
-                    val modified = (if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L) * 1000L
-                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null) ?: "video/*"
-                    val bucket = (if (bucketIdx >= 0) cursor.getString(bucketIdx) else null) ?: "Videos"
-                    val duration = if (durIdx >= 0) cursor.getLong(durIdx) else 0L
-                    val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
-                    // Offset video id slightly to avoid colliding with image row _IDs
-                    out += DeviceGalleryMediaItem(
-                        id = -id - 1L,
-                        contentUri = uri,
-                        path = path,
-                        displayName = name,
-                        mimeType = mime,
-                        sizeBytes = size,
-                        modifiedMillis = modified,
-                        bucketName = bucket,
-                        durationMs = duration,
-                        isVideo = true
-                    )
-                }
-            }
-        }
-
-        out.sortedByDescending { it.modifiedMillis }
-    }
-
-    private data class FilterControlTuple(
-        val filter: MediaBrowserFilter,
-        val bucket: String,
-        val hideUploaded: Boolean,
-        val selectedIds: Set<Long>,
-        val targetFolderId: String
-    )
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MediaUploadBrowserScreen(
     targetFolderId: String = CloudFile.ROOT_FOLDER_ID,
+    initialMode: String = "GALLERY",
+    initialFilter: String = "ALL",
     onBack: () -> Unit,
     onUploadsQueued: () -> Unit = onBack,
     onOpenImageViewer: (filePath: String, title: String, cloudFileUuid: String) -> Unit = { _, _, _ -> },
     onOpenInAppFileViewer: (filePath: String, title: String, mimeType: String, cloudFileUuid: String) -> Unit = { _, _, _, _ -> },
     viewModel: MediaUploadBrowserViewModel = hiltViewModel()
 ) {
-    LaunchedEffect(targetFolderId) {
-        viewModel.setInitialTargetFolder(targetFolderId)
+    LaunchedEffect(targetFolderId, initialMode, initialFilter) {
+        viewModel.applyLaunchArgs(targetFolderId, initialMode, initialFilter)
     }
 
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showDestinationPicker by remember { mutableStateOf(false) }
+    var showAlbumPicker by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = state.browserMode == UploadBrowserMode.FILE_MANAGER && state.canNavigateUpFileManager) {
+        viewModel.navigateUpFileManager()
+    }
 
     val mediaPermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { viewModel.refresh() }
 
+    val allFilesAccessLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { viewModel.refresh() }
+
+    val launchAllFilesSettings: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = runCatching {
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+            }.getOrElse {
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            }
+            runCatching { allFilesAccessLauncher.launch(intent) }
+                .onFailure {
+                    runCatching {
+                        allFilesAccessLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    }
+                }
+        } else {
+            mediaPermissionsLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+        }
+    }
+
     val permissionsToRequest = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+            arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO
+            )
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
@@ -482,10 +169,12 @@ fun MediaUploadBrowserScreen(
         groupMediaByDateLabel(state.visibleItems)
     }
 
+    val selectedCount = state.activeSelectionCount
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            if (state.selectedIds.isNotEmpty()) {
+            if (selectedCount > 0) {
                 Surface(
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -503,7 +192,7 @@ fun MediaUploadBrowserScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${state.selectedIds.size} selected",
+                                text = "$selectedCount selected",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -517,7 +206,7 @@ fun MediaUploadBrowserScreen(
                             )
                         }
                         TextButton(onClick = { viewModel.clearSelection() }) {
-                            Text("Clear")
+                            Text("Clear", fontWeight = FontWeight.Bold)
                         }
                         Button(
                             onClick = { viewModel.uploadSelected(onEnqueued = onUploadsQueued) },
@@ -530,9 +219,9 @@ fun MediaUploadBrowserScreen(
                                 .height(48.dp)
                                 .testTag("gallery_upload_selected_btn")
                         ) {
-                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(appIcon(AppIconSlot.UPLOAD), contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Upload (${state.selectedIds.size})", fontWeight = FontWeight.SemiBold)
+                            Text("Upload ($selectedCount)", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -545,7 +234,7 @@ fun MediaUploadBrowserScreen(
                 .statusBarsPadding()
                 .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
-            // Top bar matching Gallery layout
+            // Top bar: Back + Album selector (Gallery) or Category / Current Folder + Hide Uploaded + View Mode
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -558,25 +247,84 @@ fun MediaUploadBrowserScreen(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .clickable { onBack() }
+                        .clickable {
+                            if (state.browserMode == UploadBrowserMode.FILE_MANAGER && state.canNavigateUpFileManager) {
+                                viewModel.navigateUpFileManager()
+                            } else {
+                                onBack()
+                            }
+                        }
+                        .testTag("upload_browser_back_btn")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        Icon(appIcon(AppIconSlot.BACK), contentDescription = "Back")
                     }
                 }
                 Spacer(modifier = Modifier.width(12.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Gallery", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "${state.visibleItems.size} items • $targetFolderName",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (state.browserMode == UploadBrowserMode.GALLERY) {
+                        if (state.isVisualMediaFilter) {
+                            val activeAlbumLabel = if (state.selectedBucket == "All") "All Albums" else state.selectedBucket
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showAlbumPicker = true }
+                                    .padding(vertical = 2.dp)
+                                    .testTag("gallery_album_dropdown_btn")
+                            ) {
+                                Text(
+                                    text = activeAlbumLabel,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = "Select album",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = state.filter.label,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "${state.visibleItems.size} items • $targetFolderName",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Text(
+                            text = state.fileManagerTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${state.visibleFileEntries.size} items • $targetFolderName",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                // Hide Uploaded toggle pill
+                // Hide Uploaded toggle pill (works in BOTH Gallery & File Manager)
                 Surface(
                     shape = CircleShape,
                     color = if (state.hideUploaded) NexaSuccess.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
@@ -588,26 +336,26 @@ fun MediaUploadBrowserScreen(
                         .testTag("hide_uploaded_toggle")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = if (state.hideUploaded) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                            contentDescription = "Hide already uploaded media",
+                            contentDescription = "Hide already uploaded files",
                             tint = if (state.hideUploaded) NexaSuccess else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (state.hideUploaded) "Hidden" else "Hide uploaded",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = if (state.hideUploaded) FontWeight.Bold else FontWeight.SemiBold,
                             color = if (state.hideUploaded) NexaSuccess else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 ViewModeSelectorButton(
                     currentMode = state.viewMode,
                     onSelectMode = { viewModel.setViewMode(it) },
@@ -615,7 +363,7 @@ fun MediaUploadBrowserScreen(
                 )
             }
 
-            // Segmented Filter Pills (All | Photos | Videos | Albums) + Destination Picker + Select All
+            // Dual-Mode Switcher Row (Gallery | File Manager) + Category Chips + Destination + Select All
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -624,92 +372,144 @@ fun MediaUploadBrowserScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MediaBrowserFilter.entries.forEach { filter ->
-                    val selected = state.filter == filter
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { viewModel.setFilter(filter) }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.height(40.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = filter.label,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        ModeTogglePill(
+                            label = "Gallery",
+                            icon = appIcon(AppIconSlot.GALLERY),
+                            selected = state.browserMode == UploadBrowserMode.GALLERY,
+                            testTag = "upload_mode_gallery",
+                            onClick = { viewModel.setBrowserMode(UploadBrowserMode.GALLERY) }
+                        )
+                        ModeTogglePill(
+                            label = "File Manager",
+                            icon = appIcon(AppIconSlot.FILES),
+                            selected = state.browserMode == UploadBrowserMode.FILE_MANAGER,
+                            testTag = "upload_mode_file_manager",
+                            onClick = { viewModel.setBrowserMode(UploadBrowserMode.FILE_MANAGER) }
                         )
                     }
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { showDestinationPicker = true }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(20.dp), tint = NexaTelegramBlue)
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(targetFolderName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+
+                if (state.browserMode == UploadBrowserMode.GALLERY) {
+                    MediaBrowserFilter.entries.forEach { filter ->
+                        val selected = state.filter == filter
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .clickable { viewModel.setFilter(filter) }
+                                .testTag("gallery_filter_${filter.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
                     }
                 }
+
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
+                        .height(40.dp)
                         .clip(CircleShape)
-                        .clickable { viewModel.selectAllVisible() }
+                        .clickable { showDestinationPicker = true }
+                        .testTag("upload_target_folder_btn")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp), tint = NexaTelegramBlue)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(targetFolderName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .clickable { viewModel.selectAllVisible() }
+                        .testTag("upload_select_all_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Outlined.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Select all", style = MaterialTheme.typography.labelMedium)
+                        Text("Select all", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                 }
-            }
 
-            // Album / Folder chips
-            if (state.buckets.size > 1) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    state.buckets.forEach { bucket ->
-                        val selected = state.selectedBucket.equals(bucket, ignoreCase = true)
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.secondary) else null,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { viewModel.setBucket(bucket) }
+                if (state.browserMode == UploadBrowserMode.FILE_MANAGER) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .clickable { viewModel.selectAllInCurrentView() }
+                            .testTag("fm_select_all_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (bucket != "All") {
-                                    Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
-                                Text(
-                                    text = bucket,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
+                            Text("Select All", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .clickable { viewModel.clearSelection() }
+                            .testTag("fm_clear_sel_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Unselect All", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .clickable { viewModel.selectFilesOnlyInFileManager() }
+                            .testTag("fm_files_only_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Files Only", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -717,93 +517,134 @@ fun MediaUploadBrowserScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            when {
-                !state.hasPermission -> {
+            if (state.browserMode == UploadBrowserMode.FILE_MANAGER) {
+                if (!state.hasPermission && !state.hasAllFilesAccess) {
                     NexaEmptyState(
-                        icon = Icons.Outlined.PermMedia,
-                        title = "Allow Photos & Videos Access",
-                        subtitle = "Grant media access so NexaCloud can list your device photos and videos chronologically for selective cloud backup.",
+                        icon = Icons.Outlined.FolderOpen,
+                        title = "Allow Storage Access",
+                        subtitle = "Grant storage permission to browse all folders and files on your phone.",
                         actionLabel = "Grant Access",
-                        onAction = { mediaPermissionsLauncher.launch(permissionsToRequest) }
+                        onAction = { launchAllFilesSettings() }
                     )
-                }
-                state.isLoading -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
-                state.visibleItems.isEmpty() -> {
-                    NexaEmptyState(
-                        icon = Icons.Outlined.CloudDone,
-                        title = if (state.hideUploaded) "Everything Uploaded" else "No Media Found",
-                        subtitle = if (state.hideUploaded) {
-                            "All matching photos and videos are already backed up to your Telegram Cloud."
-                        } else {
-                            "No photos or videos matched the current filter."
+                } else {
+                    UploadFileManagerContent(
+                        state = state,
+                        onOpenFolder = { viewModel.openFileManagerFolder(it) },
+                        onToggleSelectEntry = { viewModel.toggleSelectFileManagerEntry(it) },
+                        onNavigateBreadcrumb = { viewModel.navigateToBreadcrumb(it) },
+                        onNavigateUp = { viewModel.navigateUpFileManager() },
+                        onRequestAllFilesAccess = launchAllFilesSettings,
+                        onPreviewFile = { entry ->
+                            val target = entry.path.takeIf { it.isNotBlank() && File(it).exists() }
+                            if (target != null) {
+                                if (entry.category == FileCategory.IMAGES) {
+                                    onOpenImageViewer(target, entry.name, "")
+                                } else {
+                                    onOpenInAppFileViewer(target, entry.name, entry.mimeType, "")
+                                }
+                            }
                         }
                     )
                 }
-                else -> {
-                    val columns = if (state.viewMode == ViewMode.GRID) 3 else 1
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        groupedByDate.forEach { (dateLabel, groupItems) ->
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "hdr_$dateLabel") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 8.dp, bottom = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = dateLabel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${groupItems.size}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+            } else {
+                when {
+                    state.isActiveCategoryLoading -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    state.isVisualMediaFilter && !state.hasPermission -> {
+                        NexaEmptyState(
+                            icon = Icons.Outlined.PermMedia,
+                            title = "Allow Photos & Videos Access",
+                            subtitle = "Grant media access so NexaCloud can list your device photos, videos, and albums for cloud backup.",
+                            actionLabel = "Grant Access",
+                            onAction = { mediaPermissionsLauncher.launch(permissionsToRequest) }
+                        )
+                    }
+                    !state.isVisualMediaFilter && state.filter == MediaBrowserFilter.AUDIOS && !state.hasPermission && state.visibleItems.isEmpty() -> {
+                        NexaEmptyState(
+                            icon = Icons.Outlined.PermMedia,
+                            title = "Allow Audio Access",
+                            subtitle = "Grant media permission to browse audio files and songs on your phone.",
+                            actionLabel = "Grant Access",
+                            onAction = { mediaPermissionsLauncher.launch(permissionsToRequest) }
+                        )
+                    }
+                    state.visibleItems.isEmpty() -> {
+                        NexaEmptyState(
+                            icon = Icons.Outlined.CloudDone,
+                            title = if (state.hideUploaded) "Everything Uploaded" else "No ${state.filter.label} Found",
+                            subtitle = if (state.hideUploaded) {
+                                "All matching items are already backed up to your Telegram Cloud."
+                            } else {
+                                "No files matched the current category or album filter."
                             }
-                            items(groupItems, key = { it.id }) { item ->
-                                val isSelected = item.id in state.selectedIds
-                                val isUploaded = state.isItemUploaded(item)
-                                val openPreview = {
-                                    val target = item.path.takeIf { it.isNotBlank() && java.io.File(it).exists() }
-                                    if (target != null) {
-                                        if (item.isVideo) {
-                                            onOpenInAppFileViewer(target, item.displayName, item.mimeType, "")
-                                        } else {
-                                            onOpenImageViewer(target, item.displayName, "")
-                                        }
+                        )
+                    }
+                    else -> {
+                        val columns = if (state.viewMode == ViewMode.GRID) 3 else 1
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            groupedByDate.forEach { (dateLabel, groupItems) ->
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "hdr_$dateLabel") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp, bottom = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = dateLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "${groupItems.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
-                                if (state.viewMode == ViewMode.GRID) {
-                                    GalleryGridTile(
-                                        item = item,
-                                        isSelected = isSelected,
-                                        isUploaded = isUploaded,
-                                        onClick = { viewModel.toggleSelect(item.id) },
-                                        onLongClick = openPreview
-                                    )
-                                } else {
-                                    GalleryListTile(
-                                        item = item,
-                                        isSelected = isSelected,
-                                        isUploaded = isUploaded,
-                                        compact = state.viewMode == ViewMode.COMPACT,
-                                        showDetails = state.viewMode == ViewMode.DETAILS,
-                                        onClick = { viewModel.toggleSelect(item.id) },
-                                        onLongClick = openPreview
-                                    )
+                                items(groupItems, key = { it.id }) { item ->
+                                    val isSelected = item.id in state.selectedIds
+                                    val isUploaded = state.isItemUploaded(item)
+                                    val openPreview = {
+                                        val target = item.path.takeIf { it.isNotBlank() && File(it).exists() }
+                                        if (target != null) {
+                                            if (item.mimeType.startsWith("image/")) {
+                                                onOpenImageViewer(target, item.displayName, "")
+                                            } else {
+                                                onOpenInAppFileViewer(target, item.displayName, item.mimeType, "")
+                                            }
+                                        }
+                                    }
+                                    if (state.viewMode == ViewMode.GRID) {
+                                        GalleryGridTile(
+                                            item = item,
+                                            isSelected = isSelected,
+                                            isUploaded = isUploaded,
+                                            onClick = { viewModel.toggleSelect(item.id) },
+                                            onLongClick = openPreview
+                                        )
+                                    } else {
+                                        GalleryListTile(
+                                            item = item,
+                                            isSelected = isSelected,
+                                            isUploaded = isUploaded,
+                                            compact = state.viewMode == ViewMode.COMPACT,
+                                            showDetails = state.viewMode == ViewMode.DETAILS,
+                                            onClick = { viewModel.toggleSelect(item.id) },
+                                            onLongClick = openPreview
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -811,6 +652,18 @@ fun MediaUploadBrowserScreen(
                 }
             }
         }
+    }
+
+    if (showAlbumPicker) {
+        GalleryAlbumPickerSheet(
+            albums = state.albums,
+            selectedBucket = state.selectedBucket,
+            onSelectBucket = { bucket ->
+                viewModel.setBucket(bucket)
+                showAlbumPicker = false
+            },
+            onDismiss = { showAlbumPicker = false }
+        )
     }
 
     if (showDestinationPicker) {
@@ -826,6 +679,44 @@ fun MediaUploadBrowserScreen(
     }
 }
 
+@Composable
+private fun ModeTogglePill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        modifier = Modifier
+            .height(34.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GalleryGridTile(
@@ -835,11 +726,13 @@ private fun GalleryGridTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val isVisualMedia = item.mimeType.startsWith("image/") || item.isVideo
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface)
             .then(
                 if (isSelected) Modifier.border(3.dp, NexaTelegramBlue, RoundedCornerShape(14.dp))
                 else Modifier
@@ -847,12 +740,42 @@ private fun GalleryGridTile(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("gallery_media_${item.id}")
     ) {
-        Image(
-            painter = rememberAsyncImagePainter(model = item.contentUri),
-            contentDescription = item.displayName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (isVisualMedia) {
+            Image(
+                painter = rememberAsyncImagePainter(model = item.contentUri),
+                contentDescription = item.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                FileTypeBadge(
+                    mimeType = item.mimeType,
+                    fileName = item.displayName,
+                    size = 42.dp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = FileUtils.formatBytes(item.sizeBytes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
         if (item.isVideo) {
             Surface(
                 shape = CircleShape,
@@ -913,6 +836,7 @@ private fun GalleryListTile(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val isVisualMedia = item.mimeType.startsWith("image/") || item.isVideo
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
@@ -926,12 +850,21 @@ private fun GalleryListTile(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compact) 7.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = Modifier.size(if (compact) 36.dp else 52.dp).clip(RoundedCornerShape(10.dp))) {
-                Image(
-                    painter = rememberAsyncImagePainter(model = item.contentUri),
-                    contentDescription = item.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+            val thumbSize = if (compact) 36.dp else 52.dp
+            if (isVisualMedia) {
+                Box(modifier = Modifier.size(thumbSize).clip(RoundedCornerShape(10.dp))) {
+                    Image(
+                        painter = rememberAsyncImagePainter(model = item.contentUri),
+                        contentDescription = item.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                FileTypeBadge(
+                    mimeType = item.mimeType,
+                    fileName = item.displayName,
+                    size = thumbSize
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -939,7 +872,7 @@ private fun GalleryListTile(
                 Text(
                     text = item.displayName,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

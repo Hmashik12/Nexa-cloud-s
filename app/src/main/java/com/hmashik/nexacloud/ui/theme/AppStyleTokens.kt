@@ -40,6 +40,32 @@ val LiquidGlassLightBackground = Color(0xFFEBF1F8)
 val LiquidGlassLightSurface = Color(0xFFF7FAFF)
 val LiquidGlassLightCard = Color(0xFFFFFFFF)
 
+// Flat Modern Neumorphism palette
+val NeuLightBackground = Color(0xFFE8EDF5)
+val NeuLightSurface = Color(0xFFF1F5FB)
+val NeuLightSurfaceElevated = Color(0xFFF7FAFF)
+val NeuDarkBackground = Color(0xFF171E2C)
+val NeuDarkSurface = Color(0xFF1E2738)
+val NeuDarkSurfaceElevated = Color(0xFF253044)
+
+// Flutter Flat UI palette
+val FlutterLightBackground = Color(0xFFF8FAFC)
+val FlutterLightSurface = Color(0xFFFFFFFF)
+val FlutterLightOutline = Color(0xFFE2E8F0)
+val FlutterDarkBackground = Color(0xFF0F172A)
+val FlutterDarkSurface = Color(0xFF182235)
+val FlutterDarkOutline = Color(0xFF293548)
+
+// Full Glassmorphism prismatic aurora palette
+val FullGlassDarkBackground = Color(0xFF060B1E)
+val FullGlassDarkSurface = Color(0xFF0E1733)
+val FullGlassDarkCard = Color(0xFF16244A)
+val FullGlassLightBackground = Color(0xFFEAF3FF)
+val FullGlassLightSurface = Color(0xFFF4F8FF)
+val FullGlassAccentCyan = Color(0xFF00E5FF)
+val FullGlassAccentViolet = Color(0xFF8B5CF6)
+val FullGlassAccentPink = Color(0xFFEC4899)
+
 @Immutable
 data class AppStyleTokens(
     val style: AppUiStyle,
@@ -157,6 +183,77 @@ fun resolveAppStyleTokens(
             borderBottomColor = primaryAccent.copy(alpha = if (isDark) 0.34f else 0.24f),
             specularHighlightColor = if (isDark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.85f)
         )
+
+        AppUiStyle.FLAT_NEUMORPHISM -> AppStyleTokens(
+            style = style,
+            isDark = isDark,
+            cardCornerRadius = 20.dp,
+            tileCornerRadius = 16.dp,
+            dialogCornerRadius = 26.dp,
+            cardSurfaceAlpha = 1f,
+            pillSurfaceAlpha = 0.98f,
+            borderWidth = 1.25.dp,
+            shadowElevation = if (isDark) 5.dp else 4.dp,
+            tonalElevation = 0.dp,
+            useFloatingPillNav = true,
+            useGlassSpecularHighlights = false,
+            useBackdropBlur = false,
+            glassGradientTop = if (isDark) NeuDarkSurfaceElevated else NeuLightSurfaceElevated,
+            glassGradientBottom = if (isDark) NeuDarkSurface else NeuLightBackground,
+            borderTopColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.96f),
+            borderBottomColor = if (isDark) Color(0xFF0B101A).copy(alpha = 0.85f) else Color(0xFFC7D2E3),
+            specularHighlightColor = Color.Transparent
+        )
+
+        AppUiStyle.FLUTTER_FLAT -> AppStyleTokens(
+            style = style,
+            isDark = isDark,
+            cardCornerRadius = 16.dp,
+            tileCornerRadius = 12.dp,
+            dialogCornerRadius = 22.dp,
+            cardSurfaceAlpha = 1f,
+            pillSurfaceAlpha = 1f,
+            borderWidth = 1.dp,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            useFloatingPillNav = true,
+            useGlassSpecularHighlights = false,
+            useBackdropBlur = false,
+            glassGradientTop = if (isDark) FlutterDarkSurface else FlutterLightSurface,
+            glassGradientBottom = if (isDark) FlutterDarkSurface else FlutterLightSurface,
+            borderTopColor = if (isDark) FlutterDarkOutline else FlutterLightOutline,
+            borderBottomColor = if (isDark) FlutterDarkOutline else FlutterLightOutline,
+            specularHighlightColor = Color.Transparent
+        )
+
+        AppUiStyle.FULL_GLASSMORPHISM -> AppStyleTokens(
+            style = style,
+            isDark = isDark,
+            cardCornerRadius = 26.dp,
+            tileCornerRadius = 20.dp,
+            dialogCornerRadius = 30.dp,
+            cardSurfaceAlpha = if (isDark) 0.52f else 0.64f,
+            pillSurfaceAlpha = if (isDark) 0.46f else 0.58f,
+            borderWidth = 1.35.dp,
+            shadowElevation = if (isDark) 18.dp else 10.dp,
+            tonalElevation = 6.dp,
+            useFloatingPillNav = true,
+            useGlassSpecularHighlights = true,
+            useBackdropBlur = canHardwareBlur,
+            glassGradientTop = if (isDark) {
+                lerp(FullGlassDarkCard, FullGlassAccentCyan, 0.14f).copy(alpha = 0.56f)
+            } else {
+                Color.White.copy(alpha = 0.72f)
+            },
+            glassGradientBottom = if (isDark) {
+                lerp(FullGlassDarkSurface, FullGlassAccentViolet, 0.16f).copy(alpha = 0.62f)
+            } else {
+                lerp(FullGlassLightSurface, FullGlassAccentCyan, 0.12f).copy(alpha = 0.70f)
+            },
+            borderTopColor = if (isDark) Color.White.copy(alpha = 0.46f) else Color.White.copy(alpha = 0.98f),
+            borderBottomColor = if (isDark) FullGlassAccentPink.copy(alpha = 0.42f) else FullGlassAccentViolet.copy(alpha = 0.34f),
+            specularHighlightColor = if (isDark) Color.White.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.92f)
+        )
     }
 }
 
@@ -175,6 +272,27 @@ fun buildNexaShapes(appUiStyle: AppUiStyle): Shapes {
             small = RoundedCornerShape(16.dp),
             medium = RoundedCornerShape(20.dp),
             large = RoundedCornerShape(24.dp),
+            extraLarge = RoundedCornerShape(30.dp)
+        )
+        AppUiStyle.FLAT_NEUMORPHISM -> Shapes(
+            extraSmall = RoundedCornerShape(10.dp),
+            small = RoundedCornerShape(14.dp),
+            medium = RoundedCornerShape(18.dp),
+            large = RoundedCornerShape(20.dp),
+            extraLarge = RoundedCornerShape(26.dp)
+        )
+        AppUiStyle.FLUTTER_FLAT -> Shapes(
+            extraSmall = RoundedCornerShape(8.dp),
+            small = RoundedCornerShape(12.dp),
+            medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(16.dp),
+            extraLarge = RoundedCornerShape(22.dp)
+        )
+        AppUiStyle.FULL_GLASSMORPHISM -> Shapes(
+            extraSmall = RoundedCornerShape(14.dp),
+            small = RoundedCornerShape(18.dp),
+            medium = RoundedCornerShape(20.dp),
+            large = RoundedCornerShape(26.dp),
             extraLarge = RoundedCornerShape(30.dp)
         )
     }
@@ -205,6 +323,24 @@ fun buildStyleAwareColorScheme(
                 dynamic
             }
             AppUiStyle.MATERIAL_3, AppUiStyle.LIQUID_GLASS -> dynamic
+            AppUiStyle.FLAT_NEUMORPHISM -> dynamic.copy(
+                background = if (isDarkTheme) NeuDarkBackground else NeuLightBackground,
+                surface = if (isDarkTheme) NeuDarkSurface else NeuLightSurface,
+                surfaceVariant = if (isDarkTheme) NeuDarkSurfaceElevated else Color(0xFFDFE6F2)
+            )
+            AppUiStyle.FLUTTER_FLAT -> dynamic.copy(
+                background = if (isDarkTheme) FlutterDarkBackground else FlutterLightBackground,
+                surface = if (isDarkTheme) FlutterDarkSurface else FlutterLightSurface,
+                outline = if (isDarkTheme) FlutterDarkOutline else FlutterLightOutline,
+                outlineVariant = if (isDarkTheme) FlutterDarkOutline else FlutterLightOutline
+            )
+            AppUiStyle.FULL_GLASSMORPHISM -> dynamic.copy(
+                background = if (isDarkTheme) FullGlassDarkBackground else FullGlassLightBackground,
+                surface = if (isDarkTheme) FullGlassDarkSurface else FullGlassLightSurface,
+                surfaceVariant = if (isDarkTheme) FullGlassDarkCard else Color(0xFFDCEBFF),
+                secondary = FullGlassAccentViolet,
+                tertiary = FullGlassAccentPink
+            )
         }
     }
 
@@ -346,6 +482,168 @@ fun buildStyleAwareColorScheme(
                     onSurfaceVariant = Color(0xFF475569),
                     outline = Color(0xFFC2D1E5),
                     outlineVariant = Color(0xFFD4E0EE)
+                )
+            }
+        }
+
+        AppUiStyle.FLAT_NEUMORPHISM -> {
+            val accent = customAccent ?: if (isDefaultPreset) {
+                if (isDarkTheme) Color(0xFF60A5FA) else Color(0xFF3B6FD8)
+            } else {
+                baseScheme.primary
+            }
+            if (isDarkTheme) {
+                baseScheme.copy(
+                    primary = accent,
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFF233454),
+                    onPrimaryContainer = Color(0xFFDBEAFE),
+                    secondary = Color(0xFF818CF8),
+                    background = NeuDarkBackground,
+                    onBackground = Color(0xFFF1F5F9),
+                    surface = NeuDarkSurface,
+                    onSurface = Color(0xFFF1F5F9),
+                    surfaceVariant = NeuDarkSurfaceElevated,
+                    onSurfaceVariant = Color(0xFF9FB0C7),
+                    surfaceContainerLowest = Color(0xFF131926),
+                    surfaceContainerLow = NeuDarkSurface,
+                    surfaceContainer = NeuDarkSurfaceElevated,
+                    surfaceContainerHigh = Color(0xFF2D3952),
+                    outline = Color(0xFF2F3C54),
+                    outlineVariant = Color(0xFF273247)
+                )
+            } else {
+                baseScheme.copy(
+                    primary = accent,
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFFDBE6FB),
+                    onPrimaryContainer = Color(0xFF1E3A8A),
+                    secondary = Color(0xFF6366F1),
+                    background = NeuLightBackground,
+                    onBackground = Color(0xFF1D2738),
+                    surface = NeuLightSurface,
+                    onSurface = Color(0xFF1D2738),
+                    surfaceVariant = Color(0xFFDFE6F2),
+                    onSurfaceVariant = Color(0xFF526077),
+                    surfaceContainerLowest = NeuLightSurfaceElevated,
+                    surfaceContainerLow = NeuLightSurface,
+                    surfaceContainer = Color(0xFFE1E8F3),
+                    surfaceContainerHigh = Color(0xFFD7E0EE),
+                    outline = Color(0xFFCBD5E6),
+                    outlineVariant = Color(0xFFD7E0EE)
+                )
+            }
+        }
+
+        AppUiStyle.FLUTTER_FLAT -> {
+            val accent = customAccent ?: if (isDefaultPreset) {
+                if (isDarkTheme) Color(0xFF38BDF8) else Color(0xFF0175C2)
+            } else {
+                baseScheme.primary
+            }
+            if (isDarkTheme) {
+                baseScheme.copy(
+                    primary = accent,
+                    onPrimary = Color(0xFF071526),
+                    primaryContainer = Color(0xFF16324F),
+                    onPrimaryContainer = Color(0xFFE0F2FE),
+                    secondary = Color(0xFF10B981),
+                    background = FlutterDarkBackground,
+                    onBackground = Color(0xFFF8FAFC),
+                    surface = FlutterDarkSurface,
+                    onSurface = Color(0xFFF8FAFC),
+                    surfaceVariant = Color(0xFF212E45),
+                    onSurfaceVariant = Color(0xFF94A3B8),
+                    surfaceContainerLowest = Color(0xFF0B1120),
+                    surfaceContainerLow = FlutterDarkSurface,
+                    surfaceContainer = Color(0xFF1E293B),
+                    surfaceContainerHigh = Color(0xFF263449),
+                    outline = FlutterDarkOutline,
+                    outlineVariant = FlutterDarkOutline
+                )
+            } else {
+                baseScheme.copy(
+                    primary = accent,
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFFE0F2FE),
+                    onPrimaryContainer = Color(0xFF0C4A6E),
+                    secondary = Color(0xFF059669),
+                    background = FlutterLightBackground,
+                    onBackground = Color(0xFF0F172A),
+                    surface = FlutterLightSurface,
+                    onSurface = Color(0xFF0F172A),
+                    surfaceVariant = Color(0xFFF1F5F9),
+                    onSurfaceVariant = Color(0xFF475569),
+                    surfaceContainerLowest = Color.White,
+                    surfaceContainerLow = FlutterLightSurface,
+                    surfaceContainer = Color(0xFFF1F5F9),
+                    surfaceContainerHigh = Color(0xFFE2E8F0),
+                    outline = FlutterLightOutline,
+                    outlineVariant = FlutterLightOutline
+                )
+            }
+        }
+
+        AppUiStyle.FULL_GLASSMORPHISM -> {
+            val accent = customAccent ?: if (isDefaultPreset) {
+                if (isDarkTheme) FullGlassAccentCyan else Color(0xFF0284C7)
+            } else {
+                baseScheme.primary
+            }
+            if (isDarkTheme) {
+                val onPrimary = if (accent.luminance() > 0.58f) FullGlassDarkBackground else Color.White
+                baseScheme.copy(
+                    primary = accent,
+                    onPrimary = onPrimary,
+                    primaryContainer = Color(0xFF14355C),
+                    onPrimaryContainer = Color(0xFFE0F7FA),
+                    secondary = FullGlassAccentViolet,
+                    onSecondary = Color.White,
+                    secondaryContainer = Color(0xFF2B1F56),
+                    onSecondaryContainer = Color(0xFFEDE9FE),
+                    tertiary = FullGlassAccentPink,
+                    onTertiary = Color.White,
+                    tertiaryContainer = Color(0xFF4A1942),
+                    onTertiaryContainer = Color(0xFFFCE7F3),
+                    background = FullGlassDarkBackground,
+                    surface = FullGlassDarkSurface,
+                    surfaceVariant = FullGlassDarkCard,
+                    surfaceContainerLowest = Color(0xFF040816),
+                    surfaceContainerLow = FullGlassDarkSurface,
+                    surfaceContainer = FullGlassDarkCard,
+                    surfaceContainerHigh = Color(0xFF1F3263),
+                    onBackground = Color(0xFFF8FAFC),
+                    onSurface = Color(0xFFF8FAFC),
+                    onSurfaceVariant = Color(0xFFC2D0E6),
+                    outline = Color.White.copy(alpha = 0.28f),
+                    outlineVariant = FullGlassAccentCyan.copy(alpha = 0.18f)
+                )
+            } else {
+                baseScheme.copy(
+                    primary = accent,
+                    onPrimary = Color.White,
+                    primaryContainer = Color(0xFFD6F3FF),
+                    onPrimaryContainer = Color(0xFF083358),
+                    secondary = Color(0xFF7C3AED),
+                    onSecondary = Color.White,
+                    secondaryContainer = Color(0xFFEDE9FE),
+                    onSecondaryContainer = Color(0xFF3B0764),
+                    tertiary = Color(0xFFDB2777),
+                    onTertiary = Color.White,
+                    tertiaryContainer = Color(0xFFFCE7F3),
+                    onTertiaryContainer = Color(0xFF831843),
+                    background = FullGlassLightBackground,
+                    surface = FullGlassLightSurface,
+                    surfaceVariant = Color(0xFFDCE9FC),
+                    surfaceContainerLowest = Color.White,
+                    surfaceContainerLow = FullGlassLightSurface,
+                    surfaceContainer = Color(0xFFE3EEFE),
+                    surfaceContainerHigh = Color(0xFFD3E3FB),
+                    onBackground = Color(0xFF0F172A),
+                    onSurface = Color(0xFF0F172A),
+                    onSurfaceVariant = Color(0xFF475569),
+                    outline = Color(0xFFBBD0EE),
+                    outlineVariant = Color(0xFFD0DFF4)
                 )
             }
         }

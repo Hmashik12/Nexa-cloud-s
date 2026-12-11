@@ -65,11 +65,10 @@ class PreferencesDataStore @Inject constructor(
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val LANGUAGE_CODE = stringPreferencesKey("language_code")
         val ACTIVE_TG_ACCOUNT_ID = longPreferencesKey("active_tg_account_id")
-        val GMAIL_SUGGESTION_DISMISSED = booleanPreferencesKey("gmail_suggestion_dismissed")
+        val IMGBB_API_KEY = stringPreferencesKey("imgbb_api_key")
         val MAX_CONCURRENT_UPLOADS = intPreferencesKey("max_concurrent_uploads")
         val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
         val APP_LOCK_TIMEOUT_SECONDS = longPreferencesKey("app_lock_timeout_seconds")
-        val PEOPLE_ALBUMS_ENABLED = booleanPreferencesKey("people_albums_enabled")
         val STORAGE_DEST_CHAT_ID = longPreferencesKey("storage_dest_chat_id")
         val STORAGE_DEST_TITLE = stringPreferencesKey("storage_dest_title")
         val STORAGE_DEST_TYPE = stringPreferencesKey("storage_dest_type")
@@ -112,11 +111,10 @@ class PreferencesDataStore @Inject constructor(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             languageCode = prefs[Keys.LANGUAGE_CODE] ?: "en",
             activeTelegramAccountId = prefs[Keys.ACTIVE_TG_ACCOUNT_ID] ?: 0L,
-            gmailSuggestionDismissed = prefs[Keys.GMAIL_SUGGESTION_DISMISSED] ?: false,
-            maxConcurrentUploads = (prefs[Keys.MAX_CONCURRENT_UPLOADS] ?: 2).coerceIn(1, 5),
-            maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 5),
+            imgbbApiKey = prefs[Keys.IMGBB_API_KEY]?.trim().orEmpty(),
+            maxConcurrentUploads = (prefs[Keys.MAX_CONCURRENT_UPLOADS] ?: 2).coerceIn(1, 30),
+            maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 30),
             appLockTimeoutSeconds = prefs[Keys.APP_LOCK_TIMEOUT_SECONDS] ?: 0L,
-            peopleAlbumsEnabled = prefs[Keys.PEOPLE_ALBUMS_ENABLED] ?: false,
             storageDestinationChatId = prefs[Keys.STORAGE_DEST_CHAT_ID] ?: 0L,
             storageDestinationTitle = prefs[Keys.STORAGE_DEST_TITLE]?.takeIf { it.isNotBlank() }
                 ?: UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE,
@@ -316,24 +314,27 @@ class PreferencesDataStore @Inject constructor(
         context.nexaDataStore.edit { it[Keys.ACTIVE_TG_ACCOUNT_ID] = accountId }
     }
 
-    suspend fun setGmailSuggestionDismissed(dismissed: Boolean) {
-        context.nexaDataStore.edit { it[Keys.GMAIL_SUGGESTION_DISMISSED] = dismissed }
+    suspend fun setImgbbApiKey(apiKey: String) {
+        context.nexaDataStore.edit {
+            val cleaned = apiKey.trim()
+            if (cleaned.isEmpty()) {
+                it.remove(Keys.IMGBB_API_KEY)
+            } else {
+                it[Keys.IMGBB_API_KEY] = cleaned
+            }
+        }
     }
 
     suspend fun setMaxConcurrentUploads(limit: Int) {
-        context.nexaDataStore.edit { it[Keys.MAX_CONCURRENT_UPLOADS] = limit.coerceIn(1, 5) }
+        context.nexaDataStore.edit { it[Keys.MAX_CONCURRENT_UPLOADS] = limit.coerceIn(1, 30) }
     }
 
     suspend fun setMaxConcurrentDownloads(limit: Int) {
-        context.nexaDataStore.edit { it[Keys.MAX_CONCURRENT_DOWNLOADS] = limit.coerceIn(1, 5) }
+        context.nexaDataStore.edit { it[Keys.MAX_CONCURRENT_DOWNLOADS] = limit.coerceIn(1, 30) }
     }
 
     suspend fun setAppLockTimeoutSeconds(seconds: Long) {
         context.nexaDataStore.edit { it[Keys.APP_LOCK_TIMEOUT_SECONDS] = seconds.coerceAtLeast(0L) }
-    }
-
-    suspend fun setPeopleAlbumsEnabled(enabled: Boolean) {
-        context.nexaDataStore.edit { it[Keys.PEOPLE_ALBUMS_ENABLED] = enabled }
     }
 
     suspend fun setStorageDestination(

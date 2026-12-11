@@ -385,8 +385,8 @@ fun AppProfileDialog(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         ProfileInfoRow(
                             Icons.Outlined.Sync,
-                            "Cross-Device Metadata",
-                            "Optional Gmail Firebase RTDB Sync & Room v3"
+                            "Cloud Metadata Engine",
+                            "Local Room v3 Index + Telegram Folder Auto-Discovery"
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         ProfileInfoRow(

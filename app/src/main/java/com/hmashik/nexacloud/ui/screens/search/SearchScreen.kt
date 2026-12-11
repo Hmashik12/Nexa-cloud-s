@@ -68,13 +68,14 @@ import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.SortField
 import com.hmashik.nexacloud.domain.model.SortOrder
+import com.hmashik.nexacloud.ui.components.AppIconSlot
 import com.hmashik.nexacloud.ui.components.DownloadToViewDialog
 import com.hmashik.nexacloud.ui.components.FilePreviewDialog
 import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.Nexa3DFolderIcon
-import com.hmashik.nexacloud.ui.components.NexaChiselIcons
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.SearchScreenSkeleton
+import com.hmashik.nexacloud.ui.components.appIcon
 import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.screens.files.formatDeviceDisplayName
@@ -154,7 +155,7 @@ fun SearchScreen(
                     .testTag("search_back_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = strings.backLabel)
+                    Icon(appIcon(AppIconSlot.BACK), contentDescription = strings.backLabel)
                 }
             }
             Spacer(modifier = Modifier.width(10.dp))
@@ -173,7 +174,7 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = NexaChiselIcons.Search,
+                        imageVector = appIcon(AppIconSlot.SEARCH),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
@@ -214,7 +215,7 @@ fun SearchScreen(
                             onClick = { viewModel.setQuery("") },
                             modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Outlined.Close, contentDescription = strings.searchClearHistory, modifier = Modifier.size(18.dp))
+                            Icon(appIcon(AppIconSlot.CLOSE), contentDescription = strings.searchClearHistory, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -232,7 +233,7 @@ fun SearchScreen(
                         .testTag("search_sort_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort results")
+                        Icon(appIcon(AppIconSlot.SORT), contentDescription = "Sort results")
                     }
                 }
                 DropdownMenu(
@@ -326,7 +327,7 @@ fun SearchScreen(
                         text = label,
                         color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                     )
                 }
@@ -346,13 +347,14 @@ fun SearchScreen(
                 Text(
                     text = strings.searchRecentTitle,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TextButton(
                     onClick = { viewModel.clearSearchHistory() },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text(strings.searchClearHistory, style = MaterialTheme.typography.labelMedium)
+                    Text(strings.searchClearHistory, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
             }
             Row(
@@ -426,7 +428,7 @@ fun SearchScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = NexaChiselIcons.Search,
+                                imageVector = appIcon(AppIconSlot.SEARCH),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(32.dp)
@@ -459,6 +461,7 @@ fun SearchScreen(
                         Text(
                             text = strings.folders,
                             style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 2.dp)
                         )
@@ -482,7 +485,7 @@ fun SearchScreen(
                                     Text(
                                         text = folder.name,
                                         style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -573,7 +576,7 @@ fun SearchScreen(
                                 Text(
                                     text = displayName,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -587,7 +590,7 @@ fun SearchScreen(
                             }
                             IconButton(onClick = { viewModel.toggleFavorite(item) }) {
                                 Icon(
-                                    imageVector = if (item.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                                    imageVector = appIcon(AppIconSlot.STAR, selected = item.isFavorite),
                                     contentDescription = strings.starred,
                                     tint = if (item.isFavorite) NexaWarning else MaterialTheme.colorScheme.onSurfaceVariant
                                 )

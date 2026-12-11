@@ -368,7 +368,7 @@ fun AppStorageManagerScreen(
                                     icon = Icons.Outlined.BrokenImage,
                                     tint = NexaPurpleAccent,
                                     title = "Local Thumbnails",
-                                    subtitle = "Cloud, face & encrypted vault thumbnails",
+                                    subtitle = "Cloud & encrypted vault thumbnails",
                                     bytes = breakdown.thumbnailsBytes
                                 )
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)

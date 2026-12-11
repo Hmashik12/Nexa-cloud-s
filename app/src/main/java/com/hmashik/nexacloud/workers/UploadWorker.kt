@@ -18,6 +18,7 @@ import com.hmashik.nexacloud.telegram.upload.TelegramUploadService
 import com.hmashik.nexacloud.ui.components.NexaFeedbackController
 import com.hmashik.nexacloud.utils.FileUtils
 import com.hmashik.nexacloud.utils.NotificationHelper
+import android.net.Uri
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.flow.first
@@ -86,7 +87,49 @@ class UploadWorker @AssistedInject constructor(
                 )
             )
 
-            // Prevent duplicate Telegram uploads if prior attempt succeeded on Telegram but failed Firebase sync
+            var activeLocalPath = task.localTempPath
+            var activeSha256 = task.sha256
+            var activeSizeBytes = task.totalBytes
+            val currentTempFile = activeLocalPath.takeIf { it.isNotBlank() }?.let { File(it) }
+            if (currentTempFile == null || !currentTempFile.exists() || currentTempFile.length() <= 0L) {
+                val src = task.sourceUri
+                if (src.isNotBlank()) {
+                    val restaged = runCatching {
+                        if (src.startsWith("content://")) {
+                            FileUtils.stageUriToTempFile(applicationContext, Uri.parse(src), taskId)
+                        } else {
+                            val rawPath = if (src.startsWith("file://")) Uri.parse(src).path ?: src else src
+                            val srcFile = File(rawPath)
+                            if (srcFile.exists() && srcFile.isFile && srcFile.length() > 0L) {
+                                val dest = FileUtils.createUploadStagingFile(applicationContext, taskId, srcFile.name)
+                                FileUtils.copyFileStreaming(srcFile, dest)
+                                com.hmashik.nexacloud.utils.StagedLocalFile(
+                                    fileName = srcFile.name,
+                                    mimeType = task.mimeType,
+                                    sizeBytes = dest.length(),
+                                    sha256 = FileUtils.computeSha256(dest),
+                                    stagedFile = dest
+                                )
+                            } else null
+                        }
+                    }.getOrNull()
+                    if (restaged != null && restaged.stagedFile.exists() && restaged.stagedFile.length() > 0L) {
+                        activeLocalPath = restaged.stagedFile.absolutePath
+                        activeSha256 = restaged.sha256
+                        activeSizeBytes = restaged.sizeBytes
+                        transferDao.upsertUploadTask(
+                            task.copy(
+                                localTempPath = activeLocalPath,
+                                sha256 = activeSha256,
+                                totalBytes = activeSizeBytes,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Prevent duplicate Telegram uploads if prior attempt succeeded on Telegram before local metadata commit
             val uploadResult = if (task.telegramChatId != 0L && task.telegramMessageId != 0L) {
                 TelegramUploadResult(
                     chatId = task.telegramChatId,
@@ -109,10 +152,10 @@ class UploadWorker @AssistedInject constructor(
 
                 val res = telegramUploadService.uploadToDestination(
                     targetChatId = resolvedChatId,
-                    localFilePath = task.localTempPath,
+                    localFilePath = activeLocalPath,
                     displayName = task.fileName,
                     fileUuid = task.fileUuid,
-                    sha256 = task.sha256,
+                    sha256 = activeSha256,
                     folderPath = runCatching { fileRepository.folderPathFor(task.folderId) }.getOrDefault(""),
                     folderId = task.folderId,
                     parentFolderId = parentFolderId,
@@ -221,7 +264,7 @@ class UploadWorker @AssistedInject constructor(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-            runCatching { File(task.localTempPath).delete() }
+            FileUtils.cleanupUploadStagingForTask(task.localTempPath)
             feedbackController.showSuccessToast("Uploaded ${task.fileName} to $destinationLabel")
 
             if (prefs.uploadNotificationsEnabled) {
@@ -266,9 +309,16 @@ class UploadWorker @AssistedInject constructor(
             if (prefs.uploadNotificationsEnabled) {
                 notificationHelper.showTransferFailed(taskId.hashCode(), "Upload failed", "${latest.fileName}: $message")
             }
-            if (runAttemptCount < 2) Result.retry() else Result.failure()
+            val isPermanentFailure = t is IllegalArgumentException ||
+                message.contains("missing or empty", ignoreCase = true) ||
+                message.contains("empty (0 bytes)", ignoreCase = true) ||
+                message.contains("exceeds Telegram", ignoreCase = true) ||
+                message.contains("not readable", ignoreCase = true) ||
+                message.contains("Permission Denial", ignoreCase = true) ||
+                t is SecurityException
+            if (!isPermanentFailure && runAttemptCount < 2) Result.retry() else Result.failure()
         } finally {
-            runCatching { transferRepository.onWorkerFinished() }
+            runCatching { transferRepository.onWorkerFinished(completedTaskId = taskId, isUpload = true) }
         }
     }
 

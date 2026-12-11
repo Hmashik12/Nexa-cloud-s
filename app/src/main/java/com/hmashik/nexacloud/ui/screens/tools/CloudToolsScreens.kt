@@ -1042,7 +1042,7 @@ fun SecurityAndBackupScreen(
                     NexaEmptyState(
                         icon = Icons.Outlined.Security,
                         title = "No recorded sign-in events",
-                        subtitle = "Google / Gmail authentication attempts and warnings appear here."
+                        subtitle = "Telegram session activity and security warnings appear here."
                     )
                 }
             } else {

@@ -86,8 +86,8 @@ fun NexaSplashScreen(
         label = "splash_content_alpha"
     )
     val progressFill by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.15f,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        targetValue = if (visible) 1f else 0.12f,
+        animationSpec = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
         label = "splash_progress_fill"
     )
 
@@ -257,6 +257,7 @@ fun NexaSplashScreen(
                     Text(
                         text = strings.splashSecurityBadge,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
@@ -297,6 +298,7 @@ fun NexaSplashScreen(
             Text(
                 text = strings.splashLoading,
                 style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )

@@ -109,8 +109,8 @@ class NexaCloudPrdFeaturesTest {
     }
 
     @Test
-    fun appUiStyle_resolvesAllThreeThemesWithNexaPremiumDefault() {
-        assertEquals(3, com.hmashik.nexacloud.domain.model.AppUiStyle.entries.size)
+    fun appUiStyle_resolvesAllSixThemesWithNexaPremiumDefault() {
+        assertEquals(6, com.hmashik.nexacloud.domain.model.AppUiStyle.entries.size)
         assertEquals(
             com.hmashik.nexacloud.domain.model.AppUiStyle.NEXA_PREMIUM,
             com.hmashik.nexacloud.domain.model.AppUiStyle.fromId(null)
@@ -122,6 +122,33 @@ class NexaCloudPrdFeaturesTest {
         assertEquals(
             com.hmashik.nexacloud.domain.model.AppUiStyle.LIQUID_GLASS,
             com.hmashik.nexacloud.domain.model.AppUiStyle.fromId("liquid_glass")
+        )
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppUiStyle.FLAT_NEUMORPHISM,
+            com.hmashik.nexacloud.domain.model.AppUiStyle.fromId("flat_neumorphism")
+        )
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppUiStyle.FLUTTER_FLAT,
+            com.hmashik.nexacloud.domain.model.AppUiStyle.fromId("flutter_flat")
+        )
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppUiStyle.FULL_GLASSMORPHISM,
+            com.hmashik.nexacloud.domain.model.AppUiStyle.fromId("full_glassmorphism")
+        )
+    }
+
+    @Test
+    fun appIconPack_providesTwentyDistinctPacks() {
+        val entries = com.hmashik.nexacloud.domain.model.AppIconPack.entries
+        assertEquals(20, entries.size)
+        assertEquals(20, entries.map { it.id }.toSet().size)
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppIconPack.CHISEL_PRO,
+            com.hmashik.nexacloud.domain.model.AppIconPack.fromId("missing_pack_id")
+        )
+        assertEquals(
+            com.hmashik.nexacloud.domain.model.AppIconPack.FLUTTER_CUPS,
+            com.hmashik.nexacloud.domain.model.AppIconPack.fromId("flutter_cups")
         )
     }
 

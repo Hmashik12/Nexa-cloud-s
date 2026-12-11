@@ -73,6 +73,28 @@ fun nexaGlassBorderBrush(): Brush {
                     MaterialTheme.colorScheme.outline
                 )
             }
+            AppUiStyle.FLAT_NEUMORPHISM -> listOf(
+                tokens.borderTopColor,
+                Color.Transparent,
+                tokens.borderBottomColor
+            )
+            AppUiStyle.FLUTTER_FLAT -> listOf(
+                MaterialTheme.colorScheme.outline,
+                MaterialTheme.colorScheme.outline
+            )
+            AppUiStyle.FULL_GLASSMORPHISM -> if (isDark) {
+                listOf(
+                    Color.White.copy(alpha = 0.48f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.36f)
+                )
+            } else {
+                listOf(
+                    Color.White.copy(alpha = 0.98f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)
+                )
+            }
         }
     )
 }
@@ -80,12 +102,16 @@ fun nexaGlassBorderBrush(): Brush {
 @Composable
 fun nexaSurfaceBorder(): BorderStroke {
     val tokens = LocalAppStyleTokens.current
-    return if (tokens.style == AppUiStyle.MATERIAL_3) {
-        BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant)
-    } else if (tokens.isDark || tokens.style == AppUiStyle.LIQUID_GLASS) {
-        BorderStroke(tokens.borderWidth, nexaGlassBorderBrush())
-    } else {
-        BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outline)
+    return when (tokens.style) {
+        AppUiStyle.MATERIAL_3 -> BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outlineVariant)
+        AppUiStyle.FLUTTER_FLAT -> BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outline)
+        AppUiStyle.FLAT_NEUMORPHISM -> BorderStroke(tokens.borderWidth, nexaGlassBorderBrush())
+        AppUiStyle.LIQUID_GLASS, AppUiStyle.FULL_GLASSMORPHISM -> BorderStroke(tokens.borderWidth, nexaGlassBorderBrush())
+        AppUiStyle.NEXA_PREMIUM -> if (tokens.isDark) {
+            BorderStroke(tokens.borderWidth, nexaGlassBorderBrush())
+        } else {
+            BorderStroke(tokens.borderWidth, MaterialTheme.colorScheme.outline)
+        }
     }
 }
 
@@ -101,11 +127,17 @@ fun NexaGlassCard(
     val tokens = LocalAppStyleTokens.current
     val resolvedShape = shape ?: RoundedCornerShape(tokens.cardCornerRadius)
     val resolvedColor = containerColor ?: when (tokens.style) {
-        AppUiStyle.LIQUID_GLASS -> MaterialTheme.colorScheme.surface.copy(alpha = tokens.cardSurfaceAlpha)
+        AppUiStyle.LIQUID_GLASS, AppUiStyle.FULL_GLASSMORPHISM -> MaterialTheme.colorScheme.surface.copy(alpha = tokens.cardSurfaceAlpha)
         AppUiStyle.MATERIAL_3 -> MaterialTheme.colorScheme.surfaceContainerLow
         AppUiStyle.NEXA_PREMIUM -> MaterialTheme.colorScheme.surface.copy(alpha = tokens.cardSurfaceAlpha)
+        AppUiStyle.FLAT_NEUMORPHISM -> MaterialTheme.colorScheme.surface
+        AppUiStyle.FLUTTER_FLAT -> MaterialTheme.colorScheme.surface
     }
-    val resolvedElevation = elevation ?: tokens.shadowElevation
+    val resolvedElevation = if (tokens.style == AppUiStyle.FLUTTER_FLAT) {
+        0.dp
+    } else {
+        elevation ?: tokens.shadowElevation
+    }
     val borderStroke = nexaSurfaceBorder()
     Surface(
         shape = resolvedShape,
@@ -118,17 +150,25 @@ fun NexaGlassCard(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
         Box {
-            if (tokens.style == AppUiStyle.LIQUID_GLASS && tokens.useGlassSpecularHighlights) {
+            if ((tokens.style == AppUiStyle.LIQUID_GLASS || tokens.style == AppUiStyle.FULL_GLASSMORPHISM) && tokens.useGlassSpecularHighlights) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    tokens.specularHighlightColor.copy(alpha = 0.22f),
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = if (tokens.isDark) 0.06f else 0.03f)
-                                )
+                                colors = if (tokens.style == AppUiStyle.FULL_GLASSMORPHISM) {
+                                    listOf(
+                                        tokens.specularHighlightColor.copy(alpha = 0.30f),
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = if (tokens.isDark) 0.08f else 0.04f),
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (tokens.isDark) 0.12f else 0.06f)
+                                    )
+                                } else {
+                                    listOf(
+                                        tokens.specularHighlightColor.copy(alpha = 0.22f),
+                                        Color.Transparent,
+                                        MaterialTheme.colorScheme.primary.copy(alpha = if (tokens.isDark) 0.06f else 0.03f)
+                                    )
+                                }
                             )
                         )
                 )

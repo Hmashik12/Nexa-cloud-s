@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -154,22 +155,56 @@ fun TelegramAuthScreen(
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text("Connect Telegram Cloud", fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    if (isEditingPhone) {
-                        IconButton(onClick = { viewModel.cancelEditPhoneNumber() }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Cancel edit")
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .statusBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Floating Rounded Pill Top Bar
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 480.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isEditingPhone) {
+                            IconButton(onClick = { viewModel.cancelEditPhoneNumber() }) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Cancel edit")
+                            }
+                        } else if (showBackButton) {
+                            IconButton(onClick = {
+                                viewModel.cancelAddAccountAndRestoreIfNeeded()
+                                onBack()
+                            }) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                            }
                         }
-                    } else if (showBackButton) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Connect Telegram",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
-                },
-                actions = {
+
                     val view = LocalView.current
                     val revealOrigin = LocalThemeRevealOrigin.current
                     var toggleCenter by remember { mutableStateOf(Offset.Zero) }
@@ -198,18 +233,9 @@ fun TelegramAuthScreen(
                         )
                     }
                 }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
             Column(
                 modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally

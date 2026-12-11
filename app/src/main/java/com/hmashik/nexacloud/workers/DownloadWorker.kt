@@ -208,7 +208,7 @@ class DownloadWorker @AssistedInject constructor(
             }
             if (runAttemptCount < 2) Result.retry() else Result.failure()
         } finally {
-            runCatching { transferRepository.onWorkerFinished() }
+            runCatching { transferRepository.onWorkerFinished(completedTaskId = taskId, isUpload = false) }
         }
     }
 

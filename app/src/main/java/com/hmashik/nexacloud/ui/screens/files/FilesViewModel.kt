@@ -7,8 +7,6 @@ import androidx.lifecycle.viewModelScope
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
 import com.hmashik.nexacloud.data.repository.FileRepository
-import com.hmashik.nexacloud.data.repository.PeopleAlbumCluster
-import com.hmashik.nexacloud.data.repository.PeopleAlbumScanner
 import com.hmashik.nexacloud.data.repository.TransferRepository
 import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.DeviceFileItem
@@ -53,7 +51,6 @@ data class FilesUiState(
     val confirmBeforeDeleting: Boolean = true,
     val selectedPaths: Set<String> = emptySet(),
     val activeTransferCount: Int = 0,
-    val peopleAlbumsEnabled: Boolean = false,
     val isLoading: Boolean = false
 )
 
@@ -64,8 +61,7 @@ class FilesViewModel @Inject constructor(
     private val fileRepository: FileRepository,
     private val transferRepository: TransferRepository,
     private val preferencesDataStore: PreferencesDataStore,
-    private val feedbackController: NexaFeedbackController,
-    private val peopleAlbumScanner: PeopleAlbumScanner
+    private val feedbackController: NexaFeedbackController
 ) : ViewModel() {
 
     private val currentDirFlow = MutableStateFlow(deviceStorageRepository.getRootDirectory())
@@ -147,7 +143,6 @@ class FilesViewModel @Inject constructor(
             confirmBeforeDeleting = prefs.confirmBeforeDeleting,
             selectedPaths = prunedSelection,
             activeTransferCount = activeTransfers,
-            peopleAlbumsEnabled = prefs.peopleAlbumsEnabled,
             isLoading = loading
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FilesUiState())
@@ -507,16 +502,5 @@ class FilesViewModel @Inject constructor(
             }
             else -> emptyList()
         }
-    }
-
-    fun setPeopleAlbumsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesDataStore.setPeopleAlbumsEnabled(enabled)
-            if (!enabled) peopleAlbumScanner.clearCache()
-        }
-    }
-
-    suspend fun scanPeopleAlbums(items: List<DeviceFileItem>): List<PeopleAlbumCluster> {
-        return peopleAlbumScanner.scanOnDevice(context, items)
     }
 }

@@ -96,7 +96,20 @@ interface FolderDao {
 
 @Dao
 interface TransferDao {
-    @Query("SELECT * FROM upload_tasks ORDER BY createdAt DESC")
+    @Query(
+        """
+        SELECT * FROM upload_tasks
+        ORDER BY CASE status
+            WHEN 'RUNNING' THEN 0
+            WHEN 'QUEUED' THEN 1
+            WHEN 'WAITING_FOR_NETWORK' THEN 2
+            WHEN 'PAUSED' THEN 3
+            WHEN 'FAILED' THEN 4
+            WHEN 'CANCELLED' THEN 5
+            ELSE 6
+        END ASC, updatedAt DESC, createdAt DESC
+        """
+    )
     fun observeUploadTasks(): Flow<List<UploadTaskEntity>>
 
     @Query("SELECT * FROM upload_tasks WHERE id = :id LIMIT 1")
@@ -105,13 +118,44 @@ interface TransferDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUploadTask(task: UploadTaskEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUploadTasks(tasks: List<UploadTaskEntity>)
+
+    @Query("UPDATE upload_tasks SET status = 'PAUSED', bytesPerSecond = 0, updatedAt = :now WHERE status IN ('RUNNING', 'QUEUED', 'WAITING_FOR_NETWORK')")
+    suspend fun pauseAllActiveUploads(now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE upload_tasks SET status = 'PAUSED', bytesPerSecond = 0, updatedAt = :now WHERE id IN (:ids)")
+    suspend fun pauseUploadsByIds(ids: List<String>, now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE upload_tasks SET status = :targetStatus, errorMessage = NULL, updatedAt = :now WHERE status IN ('PAUSED', 'WAITING_FOR_NETWORK')")
+    suspend fun resumeAllPausedUploads(targetStatus: String, now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE upload_tasks SET status = :targetStatus, errorMessage = NULL, updatedAt = :now WHERE id IN (:ids)")
+    suspend fun resumeUploadsByIds(ids: List<String>, targetStatus: String, now: Long = System.currentTimeMillis()): Int
+
     @Query("DELETE FROM upload_tasks WHERE id = :id")
     suspend fun deleteUploadTask(id: String)
 
-    @Query("DELETE FROM upload_tasks WHERE status = 'COMPLETED' OR status = 'CANCELLED'")
+    @Query("DELETE FROM upload_tasks WHERE status IN ('COMPLETED', 'CANCELLED', 'FAILED')")
     suspend fun clearFinishedUploads()
 
-    @Query("SELECT * FROM download_tasks ORDER BY createdAt DESC")
+    @Query("DELETE FROM upload_tasks")
+    suspend fun clearAllUploads()
+
+    @Query(
+        """
+        SELECT * FROM download_tasks
+        ORDER BY CASE status
+            WHEN 'RUNNING' THEN 0
+            WHEN 'QUEUED' THEN 1
+            WHEN 'WAITING_FOR_NETWORK' THEN 2
+            WHEN 'PAUSED' THEN 3
+            WHEN 'FAILED' THEN 4
+            WHEN 'CANCELLED' THEN 5
+            ELSE 6
+        END ASC, updatedAt DESC, createdAt DESC
+        """
+    )
     fun observeDownloadTasks(): Flow<List<DownloadTaskEntity>>
 
     @Query("SELECT * FROM download_tasks WHERE id = :id LIMIT 1")
@@ -120,11 +164,29 @@ interface TransferDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDownloadTask(task: DownloadTaskEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDownloadTasks(tasks: List<DownloadTaskEntity>)
+
+    @Query("UPDATE download_tasks SET status = 'PAUSED', bytesPerSecond = 0, updatedAt = :now WHERE status IN ('RUNNING', 'QUEUED', 'WAITING_FOR_NETWORK')")
+    suspend fun pauseAllActiveDownloads(now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE download_tasks SET status = 'PAUSED', bytesPerSecond = 0, updatedAt = :now WHERE id IN (:ids)")
+    suspend fun pauseDownloadsByIds(ids: List<String>, now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE download_tasks SET status = :targetStatus, errorMessage = NULL, updatedAt = :now WHERE status IN ('PAUSED', 'WAITING_FOR_NETWORK')")
+    suspend fun resumeAllPausedDownloads(targetStatus: String, now: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE download_tasks SET status = :targetStatus, errorMessage = NULL, updatedAt = :now WHERE id IN (:ids)")
+    suspend fun resumeDownloadsByIds(ids: List<String>, targetStatus: String, now: Long = System.currentTimeMillis()): Int
+
     @Query("DELETE FROM download_tasks WHERE id = :id")
     suspend fun deleteDownloadTask(id: String)
 
-    @Query("DELETE FROM download_tasks WHERE status = 'COMPLETED' OR status = 'CANCELLED'")
+    @Query("DELETE FROM download_tasks WHERE status IN ('COMPLETED', 'CANCELLED', 'FAILED')")
     suspend fun clearFinishedDownloads()
+
+    @Query("DELETE FROM download_tasks")
+    suspend fun clearAllDownloads()
 }
 
 @Dao
@@ -277,39 +339,6 @@ interface LoginActivityDao {
     suspend fun upsert(item: LoginActivityEntity)
 
     @Query("DELETE FROM login_activity")
-    suspend fun clearAll()
-}
-
-@Dao
-interface PersonAlbumDao {
-    @Query("SELECT * FROM person_albums WHERE isHidden = 0 ORDER BY photoCount DESC")
-    fun observeAllPersonAlbums(): Flow<List<PersonAlbumEntity>>
-
-    @Query("SELECT * FROM person_albums WHERE id = :id LIMIT 1")
-    suspend fun getAlbumById(id: String): PersonAlbumEntity?
-
-    @Query("SELECT * FROM person_albums")
-    suspend fun getAllAlbumsOnce(): List<PersonAlbumEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(album: PersonAlbumEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(albums: List<PersonAlbumEntity>)
-
-    @Query("UPDATE person_albums SET displayName = :newName, updatedAt = :now WHERE id = :id")
-    suspend fun renameAlbum(id: String, newName: String, now: Long = System.currentTimeMillis())
-
-    @Query("UPDATE person_albums SET coverImageUri = :coverUri, updatedAt = :now WHERE id = :id")
-    suspend fun updateCover(id: String, coverUri: String, now: Long = System.currentTimeMillis())
-
-    @Query("UPDATE person_albums SET isHidden = 1, updatedAt = :now WHERE id = :id")
-    suspend fun hideAlbum(id: String, now: Long = System.currentTimeMillis())
-
-    @Query("DELETE FROM person_albums WHERE id = :id")
-    suspend fun deleteById(id: String)
-
-    @Query("DELETE FROM person_albums")
     suspend fun clearAll()
 }
 

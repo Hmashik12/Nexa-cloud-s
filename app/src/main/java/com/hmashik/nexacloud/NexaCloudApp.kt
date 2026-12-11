@@ -9,7 +9,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.repository.TransferRepository
-import com.hmashik.nexacloud.firebase.sync.SyncRepository
+import com.hmashik.nexacloud.data.repository.SyncRepository
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthManager
 import com.hmashik.nexacloud.utils.NotificationHelper
 import com.hmashik.nexacloud.workers.BackupReminderWorker
@@ -58,11 +58,6 @@ class NexaCloudApp : Application(), Configuration.Provider, ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        runCatching {
-            if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) {
-                com.google.firebase.FirebaseApp.initializeApp(this)
-            }
-        }
         notificationHelper.createChannels()
         BackupReminderWorker.ensureNotificationChannel(this)
         appScope.launch {

@@ -150,7 +150,7 @@ fun ZipToolsScreen(
                             text = label,
                             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                         )
                     }
@@ -195,7 +195,7 @@ fun ZipToolsScreen(
                             ) {
                                 Icon(Icons.Outlined.Archive, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Select Files & Compress")
+                                Text("Select Files & Compress", fontWeight = FontWeight.Bold)
                             }
                         } else {
                             Text("Extract ZIP into Downloads", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -214,7 +214,7 @@ fun ZipToolsScreen(
                             ) {
                                 Icon(Icons.Outlined.Unarchive, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Choose Archive & Extract")
+                                Text("Choose Archive & Extract", fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -328,7 +328,7 @@ fun ApkManagerScreen(
                     ) {
                         Icon(Icons.Outlined.InstallMobile, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Install APK", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+                        Text("Install APK", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
             }
@@ -401,7 +401,7 @@ fun ApkManagerScreen(
                                     Text(
                                         text = app.appName,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

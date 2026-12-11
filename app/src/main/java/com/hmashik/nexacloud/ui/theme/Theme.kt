@@ -124,7 +124,7 @@ fun NexaCloudTheme(
                 revealProgress.snapTo(0f)
                 revealProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing)
                 )
                 capturedOldBitmap = null
             } else if (animationsEnabled) {
@@ -133,7 +133,7 @@ fun NexaCloudTheme(
                 revealProgress.snapTo(0f)
                 revealProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing)
                 )
             } else {
                 capturedOldBitmap = null
@@ -248,6 +248,7 @@ private fun captureViewSnapshot(view: View): ImageBitmap? {
     return runCatching {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
+        view.jumpDrawablesToCurrentState()
         view.draw(canvas)
         bitmap.asImageBitmap()
     }.getOrNull()

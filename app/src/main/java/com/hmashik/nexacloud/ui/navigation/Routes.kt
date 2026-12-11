@@ -32,7 +32,9 @@ sealed interface AppRoute {
         val cloudFileUuid: String = ""
     ) : AppRoute
     @Serializable data class MediaUploadBrowser(
-        val targetFolderId: String = "root"
+        val targetFolderId: String = "root",
+        val initialMode: String = "GALLERY",
+        val initialFilter: String = "ALL"
     ) : AppRoute
 
     // Device Media & Library sub-destinations
@@ -67,13 +69,8 @@ sealed interface AppRoute {
     @Serializable data object CloudReconciliation : AppRoute
     @Serializable data object AutomationRules : AppRoute
     @Serializable data object SecurityAndBackup : AppRoute
-    @Serializable data object PeopleAlbums : AppRoute
-    @Serializable data class PeopleAlbumDetail(
-        val albumId: String
-    ) : AppRoute
     @Serializable data object AppStorageManager : AppRoute
 
     // Authentication destinations
     @Serializable data object TelegramAuth : AppRoute
-    @Serializable data object FirebaseAuth : AppRoute
 }

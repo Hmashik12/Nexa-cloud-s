@@ -321,48 +321,94 @@ class ToolsHubViewModel @Inject constructor(
 
     fun restoreFromRecycleBin(item: DeviceRecycleItem) {
         viewModelScope.launch {
-            deviceStorageRepository.restoreFromRecycleBin(item)
-                .onSuccess {
-                    feedbackController.showRestoreToast("Restored ${item.name}")
-                    loadRecycleBin()
-                }
-                .onFailure { err ->
-                    feedbackController.showErrorToast(err.localizedMessage ?: "Restore failed.")
-                }
+            feedbackController.showOperationProgress(
+                title = "Restoring File",
+                subject = "Recycle Bin",
+                processedItems = 0,
+                totalItems = 1,
+                currentItemName = item.name
+            )
+            try {
+                deviceStorageRepository.restoreFromRecycleBin(item)
+                    .onSuccess {
+                        feedbackController.showRestoreToast("Restored ${item.name}")
+                        loadRecycleBin()
+                    }
+                    .onFailure { err ->
+                        feedbackController.showErrorToast(err.localizedMessage ?: "Restore failed.")
+                    }
+            } finally {
+                feedbackController.dismissOperationProgress()
+            }
         }
     }
 
     fun deletePermanently(item: DeviceRecycleItem) {
         viewModelScope.launch {
-            deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
-                .onSuccess {
-                    feedbackController.showDeleteToast("Permanently deleted ${item.name}")
-                    loadRecycleBin()
-                }
-                .onFailure { err ->
-                    feedbackController.showErrorToast(err.localizedMessage ?: "Delete failed.")
-                }
+            feedbackController.showOperationProgress(
+                title = "Deleting Permanently",
+                subject = "Recycle Bin",
+                processedItems = 0,
+                totalItems = 1,
+                currentItemName = item.name,
+                isDestructive = true
+            )
+            try {
+                deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
+                    .onSuccess {
+                        feedbackController.showDeleteToast("Permanently deleted ${item.name}")
+                        loadRecycleBin()
+                    }
+                    .onFailure { err ->
+                        feedbackController.showErrorToast(err.localizedMessage ?: "Delete failed.")
+                    }
+            } finally {
+                feedbackController.dismissOperationProgress()
+            }
         }
     }
 
     fun restoreCloudFileFromRecycleBin(file: CloudFile) {
         viewModelScope.launch {
-            fileRepository.restoreFromRecycleBin(file)
-            feedbackController.showRestoreToast("Restored ${file.displayName} to Cloud")
+            feedbackController.showOperationProgress(
+                title = "Restoring Cloud File",
+                subject = "Cloud Recycle Bin",
+                processedItems = 0,
+                totalItems = 1,
+                currentItemName = file.displayName
+            )
+            try {
+                fileRepository.restoreFromRecycleBin(file)
+                feedbackController.showRestoreToast("Restored ${file.displayName} to Cloud")
+            } finally {
+                feedbackController.dismissOperationProgress()
+            }
         }
     }
 
     fun deleteCloudFilePermanently(file: CloudFile) {
         viewModelScope.launch {
             _isBusy.value = true
-            fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
-                .onSuccess {
-                    feedbackController.showDeleteToast("Permanently deleted ${file.displayName} from Telegram & Cloud")
-                }
-                .onFailure { err ->
-                    feedbackController.showErrorToast(err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram.")
-                }
-            _isBusy.value = false
+            feedbackController.showOperationProgress(
+                title = "Deleting Permanently",
+                subject = "Telegram & Cloud",
+                processedItems = 0,
+                totalItems = 1,
+                currentItemName = file.displayName,
+                isDestructive = true
+            )
+            try {
+                fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                    .onSuccess {
+                        feedbackController.showDeleteToast("Permanently deleted ${file.displayName} from Telegram & Cloud")
+                    }
+                    .onFailure { err ->
+                        feedbackController.showErrorToast(err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram.")
+                    }
+            } finally {
+                feedbackController.dismissOperationProgress()
+                _isBusy.value = false
+            }
         }
     }
 
@@ -392,26 +438,46 @@ class ToolsHubViewModel @Inject constructor(
             var restored = 0
             var failed = 0
             var firstError: String? = null
-            _recycleBinItems.value
-                .filter { "d:${it.trashedPath}" in selected }
-                .forEach { item ->
+            val deviceMatches = _recycleBinItems.value.filter { "d:${it.trashedPath}" in selected }
+            val cloudMatches = cloudRecycleBinFiles.value.filter { "c:${it.uuid}" in selected }
+            val total = (deviceMatches.size + cloudMatches.size).coerceAtLeast(1)
+            var processed = 0
+            try {
+                deviceMatches.forEach { item ->
+                    feedbackController.showOperationProgress(
+                        title = "Restoring Items",
+                        subject = "Recycle Bin",
+                        processedItems = processed,
+                        totalItems = total,
+                        currentItemName = item.name
+                    )
                     deviceStorageRepository.restoreFromRecycleBin(item)
                         .onSuccess { restored++ }
                         .onFailure { err ->
                             failed++
                             if (firstError == null) firstError = err.localizedMessage ?: "Restore failed for ${item.name}"
                         }
+                    processed++
                 }
-            cloudRecycleBinFiles.value
-                .filter { "c:${it.uuid}" in selected }
-                .forEach { file ->
+                cloudMatches.forEach { file ->
+                    feedbackController.showOperationProgress(
+                        title = "Restoring Items",
+                        subject = "Cloud Recycle Bin",
+                        processedItems = processed,
+                        totalItems = total,
+                        currentItemName = file.displayName
+                    )
                     runCatching { fileRepository.restoreFromRecycleBin(file) }
                         .onSuccess { restored++ }
                         .onFailure { err ->
                             failed++
                             if (firstError == null) firstError = err.localizedMessage ?: "Restore failed for ${file.displayName}"
                         }
+                    processed++
                 }
+            } finally {
+                feedbackController.dismissOperationProgress()
+            }
             _selectedBinKeys.value = emptySet()
             _isBusy.value = false
             when {
@@ -439,19 +505,37 @@ class ToolsHubViewModel @Inject constructor(
             var erased = 0
             var failed = 0
             var firstError: String? = null
-            _recycleBinItems.value
-                .filter { "d:${it.trashedPath}" in selected }
-                .forEach { item ->
+            val deviceMatches = _recycleBinItems.value.filter { "d:${it.trashedPath}" in selected }
+            val cloudMatches = cloudRecycleBinFiles.value.filter { "c:${it.uuid}" in selected }
+            val total = (deviceMatches.size + cloudMatches.size).coerceAtLeast(1)
+            var processed = 0
+            try {
+                deviceMatches.forEach { item ->
+                    feedbackController.showOperationProgress(
+                        title = "Deleting Permanently",
+                        subject = "Recycle Bin",
+                        processedItems = processed,
+                        totalItems = total,
+                        currentItemName = item.name,
+                        isDestructive = true
+                    )
                     deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
                         .onSuccess { erased++ }
                         .onFailure { err ->
                             failed++
                             if (firstError == null) firstError = err.localizedMessage ?: "Delete failed for ${item.name}"
                         }
+                    processed++
                 }
-            cloudRecycleBinFiles.value
-                .filter { "c:${it.uuid}" in selected }
-                .forEach { file ->
+                cloudMatches.forEach { file ->
+                    feedbackController.showOperationProgress(
+                        title = "Deleting Permanently",
+                        subject = "Telegram & Cloud",
+                        processedItems = processed,
+                        totalItems = total,
+                        currentItemName = file.displayName,
+                        isDestructive = true
+                    )
                     fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
                         .onSuccess { erased++ }
                         .onFailure { err ->
@@ -460,7 +544,11 @@ class ToolsHubViewModel @Inject constructor(
                                 firstError = err.localizedMessage ?: "Failed to delete ${file.displayName} from Telegram"
                             }
                         }
+                    processed++
                 }
+            } finally {
+                feedbackController.dismissOperationProgress()
+            }
             _selectedBinKeys.value = emptySet()
             _isBusy.value = false
             when {
@@ -486,24 +574,48 @@ class ToolsHubViewModel @Inject constructor(
             var erased = 0
             var failed = 0
             var firstError: String? = null
-            if (isCloudTab) {
-                cloudRecycleBinFiles.value.forEach { file ->
-                    fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
-                        .onSuccess { erased++ }
-                        .onFailure { err ->
-                            failed++
-                            if (firstError == null) firstError = err.localizedMessage ?: "Failed to delete ${file.displayName}"
-                        }
+            try {
+                if (isCloudTab) {
+                    val targets = cloudRecycleBinFiles.value
+                    val total = targets.size.coerceAtLeast(1)
+                    targets.forEachIndexed { idx, file ->
+                        feedbackController.showOperationProgress(
+                            title = "Emptying Cloud Bin",
+                            subject = "Cloud Recycle Bin",
+                            processedItems = idx,
+                            totalItems = total,
+                            currentItemName = file.displayName,
+                            isDestructive = true
+                        )
+                        fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                            .onSuccess { erased++ }
+                            .onFailure { err ->
+                                failed++
+                                if (firstError == null) firstError = err.localizedMessage ?: "Failed to delete ${file.displayName}"
+                            }
+                    }
+                } else {
+                    val targets = _recycleBinItems.value
+                    val total = targets.size.coerceAtLeast(1)
+                    targets.forEachIndexed { idx, item ->
+                        feedbackController.showOperationProgress(
+                            title = "Emptying Recycle Bin",
+                            subject = "Device Recycle Bin",
+                            processedItems = idx,
+                            totalItems = total,
+                            currentItemName = item.name,
+                            isDestructive = true
+                        )
+                        deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
+                            .onSuccess { erased++ }
+                            .onFailure { err ->
+                                failed++
+                                if (firstError == null) firstError = err.localizedMessage ?: "Failed to delete ${item.name}"
+                            }
+                    }
                 }
-            } else {
-                _recycleBinItems.value.forEach { item ->
-                    deviceStorageRepository.deletePermanentlyFromRecycleBin(item)
-                        .onSuccess { erased++ }
-                        .onFailure { err ->
-                            failed++
-                            if (firstError == null) firstError = err.localizedMessage ?: "Failed to delete ${item.name}"
-                        }
-                }
+            } finally {
+                feedbackController.dismissOperationProgress()
             }
             _selectedBinKeys.value = emptySet()
             _isBusy.value = false
@@ -528,30 +640,52 @@ class ToolsHubViewModel @Inject constructor(
         if (uris.isEmpty()) return
         viewModelScope.launch {
             _isBusy.value = true
-            deviceStorageRepository.compressUrisToDownloads(uris, archiveName)
-                .onSuccess { zip ->
-                    _lastZipSummary.value = "Saved ${zip.name} into Downloads"
-                    feedbackController.showSuccessDialog("Archive Created", "${zip.name} saved to your Downloads folder.")
-                }
-                .onFailure { err ->
-                    feedbackController.showErrorToast(err.localizedMessage ?: "Compression failed.")
-                }
-            _isBusy.value = false
+            feedbackController.showOperationProgress(
+                title = "Compressing Archive",
+                subject = archiveName,
+                processedItems = 0,
+                totalItems = uris.size.coerceAtLeast(1),
+                currentItemName = "Creating ZIP in Downloads…"
+            )
+            try {
+                deviceStorageRepository.compressUrisToDownloads(uris, archiveName)
+                    .onSuccess { zip ->
+                        _lastZipSummary.value = "Saved ${zip.name} into Downloads"
+                        feedbackController.showSuccessDialog("Archive Created", "${zip.name} saved to your Downloads folder.")
+                    }
+                    .onFailure { err ->
+                        feedbackController.showErrorToast(err.localizedMessage ?: "Compression failed.")
+                    }
+            } finally {
+                feedbackController.dismissOperationProgress()
+                _isBusy.value = false
+            }
         }
     }
 
     fun extractArchiveToDownloads(zipUri: Uri) {
         viewModelScope.launch {
             _isBusy.value = true
-            deviceStorageRepository.extractZipToDownloads(zipUri)
-                .onSuccess { (dir, files) ->
-                    _lastZipSummary.value = "Extracted ${files.size} file(s) into Downloads/${dir.name}"
-                    feedbackController.showSuccessDialog("Extraction Complete", "Extracted ${files.size} file(s) into Downloads/${dir.name}.")
-                }
-                .onFailure { err ->
-                    feedbackController.showErrorToast(err.localizedMessage ?: "Extraction failed.")
-                }
-            _isBusy.value = false
+            feedbackController.showOperationProgress(
+                title = "Extracting Archive",
+                subject = "ZIP Archive",
+                processedItems = 0,
+                totalItems = 1,
+                currentItemName = "Extracting files to Downloads…"
+            )
+            try {
+                deviceStorageRepository.extractZipToDownloads(zipUri)
+                    .onSuccess { (dir, files) ->
+                        _lastZipSummary.value = "Extracted ${files.size} file(s) into Downloads/${dir.name}"
+                        feedbackController.showSuccessDialog("Extraction Complete", "Extracted ${files.size} file(s) into Downloads/${dir.name}.")
+                    }
+                    .onFailure { err ->
+                        feedbackController.showErrorToast(err.localizedMessage ?: "Extraction failed.")
+                    }
+            } finally {
+                feedbackController.dismissOperationProgress()
+                _isBusy.value = false
+            }
         }
     }
 
@@ -602,6 +736,13 @@ class ToolsHubViewModel @Inject constructor(
         viewModelScope.launch { transferRepository.clearFinishedUploads() }
     }
 
+    fun clearAllUploads() {
+        viewModelScope.launch {
+            transferRepository.clearAllUploads()
+            feedbackController.showInfoToast("Cleared all uploads")
+        }
+    }
+
     fun pauseDownload(taskId: String) {
         viewModelScope.launch { transferRepository.pauseDownload(taskId) }
     }
@@ -636,5 +777,12 @@ class ToolsHubViewModel @Inject constructor(
 
     fun clearFinishedDownloads() {
         viewModelScope.launch { transferRepository.clearFinishedDownloads() }
+    }
+
+    fun clearAllDownloads() {
+        viewModelScope.launch {
+            transferRepository.clearAllDownloads()
+            feedbackController.showInfoToast("Cleared all downloads")
+        }
     }
 }

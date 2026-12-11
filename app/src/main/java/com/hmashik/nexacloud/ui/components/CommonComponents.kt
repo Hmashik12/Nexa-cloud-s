@@ -211,8 +211,8 @@ fun ViewModeSelectorButton(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val icon = when (currentMode) {
-        ViewMode.GRID -> Icons.Outlined.GridView
-        ViewMode.LIST -> Icons.AutoMirrored.Outlined.FormatListBulleted
+        ViewMode.GRID -> appIcon(AppIconSlot.GRID_VIEW)
+        ViewMode.LIST -> appIcon(AppIconSlot.LIST_VIEW)
         ViewMode.COMPACT -> Icons.Outlined.ViewStream
         ViewMode.DETAILS -> Icons.Outlined.TableRows
     }
@@ -236,8 +236,8 @@ fun ViewModeSelectorButton(
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             ViewMode.entries.forEach { mode ->
                 val modeIcon = when (mode) {
-                    ViewMode.GRID -> Icons.Outlined.GridView
-                    ViewMode.LIST -> Icons.AutoMirrored.Outlined.FormatListBulleted
+                    ViewMode.GRID -> appIcon(AppIconSlot.GRID_VIEW)
+                    ViewMode.LIST -> appIcon(AppIconSlot.LIST_VIEW)
                     ViewMode.COMPACT -> Icons.Outlined.ViewStream
                     ViewMode.DETAILS -> Icons.Outlined.ViewAgenda
                 }
@@ -325,7 +325,7 @@ fun FolderListRow(
                         .testTag("folder_menu_${folder.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.MoreVert,
+                        imageVector = appIcon(AppIconSlot.MORE),
                         contentDescription = "Folder actions",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -334,14 +334,14 @@ fun FolderListRow(
                     if (onDownloadFolder != null) {
                         DropdownMenuItem(
                             text = { Text("Download folder offline") },
-                            leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                            leadingIcon = { Icon(appIcon(AppIconSlot.DOWNLOAD), contentDescription = null) },
                             onClick = { menuExpanded = false; onDownloadFolder() }
                         )
                     }
                     if (onEditAppearance != null) {
                         DropdownMenuItem(
                             text = { Text("Color & Icon") },
-                            leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
+                            leadingIcon = { Icon(appIcon(AppIconSlot.PALETTE), contentDescription = null) },
                             onClick = { menuExpanded = false; onEditAppearance() }
                         )
                     }
@@ -359,7 +359,7 @@ fun FolderListRow(
                     DropdownMenuItem(
                         text = { Text("Delete folder", color = MaterialTheme.colorScheme.error) },
                         leadingIcon = {
-                            Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            Icon(appIcon(AppIconSlot.TRASH), contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         },
                         onClick = { menuExpanded = false; onDelete() }
                     )
@@ -472,7 +472,7 @@ fun CloudFileListRow(
                     Spacer(modifier = Modifier.width(6.dp))
                     if (isOfflineReady) {
                         Icon(
-                            imageVector = Icons.Outlined.OfflinePin,
+                            imageVector = appIcon(AppIconSlot.OFFLINE),
                             contentDescription = "Offline ready",
                             tint = NexaSuccess,
                             modifier = Modifier.size(14.dp)
@@ -505,7 +505,7 @@ fun CloudFileListRow(
                         .testTag("fav_btn_${file.uuid}")
                 ) {
                     Icon(
-                        imageVector = if (file.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                        imageVector = appIcon(AppIconSlot.STAR, selected = file.isFavorite),
                         contentDescription = if (file.isFavorite) "Remove favorite" else "Favorite",
                         tint = if (file.isFavorite) NexaWarning else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
@@ -519,7 +519,7 @@ fun CloudFileListRow(
                             .testTag("file_menu_${file.uuid}")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.MoreVert,
+                            imageVector = appIcon(AppIconSlot.MORE),
                             contentDescription = "File options",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -632,7 +632,7 @@ fun CloudFileGridCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (file.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                        imageVector = appIcon(AppIconSlot.STAR, selected = file.isFavorite),
                         contentDescription = if (file.isFavorite) "Remove favorite" else "Favorite",
                         tint = if (file.isFavorite) Color(0xFFFACC15) else Color.White,
                         modifier = Modifier.size(18.dp)
@@ -653,7 +653,7 @@ fun CloudFileGridCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.OfflinePin,
+                                imageVector = appIcon(AppIconSlot.OFFLINE),
                                 contentDescription = null,
                                 tint = Color(0xFF4ADE80),
                                 modifier = Modifier.size(12.dp)
@@ -682,7 +682,7 @@ fun CloudFileGridCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.MoreVert,
+                            imageVector = appIcon(AppIconSlot.MORE),
                             contentDescription = "File options",
                             tint = Color.White,
                             modifier = Modifier.size(16.dp)
@@ -802,7 +802,7 @@ fun CloudFileCompactRow(
             if (!selectionMode) {
                 IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
                     Icon(
-                        imageVector = if (file.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                        imageVector = appIcon(AppIconSlot.STAR, selected = file.isFavorite),
                         contentDescription = "Favorite",
                         tint = if (file.isFavorite) NexaWarning else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -811,7 +811,7 @@ fun CloudFileCompactRow(
                 Box {
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            imageVector = Icons.Outlined.MoreVert,
+                            imageVector = appIcon(AppIconSlot.MORE),
                             contentDescription = "File options",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
@@ -933,14 +933,14 @@ fun CloudFileDetailsRow(
             if (!selectionMode) {
                 IconButton(onClick = onToggleFavorite, modifier = Modifier.minimumInteractiveComponentSize()) {
                     Icon(
-                        imageVector = if (file.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                        imageVector = appIcon(AppIconSlot.STAR, selected = file.isFavorite),
                         contentDescription = "Favorite",
                         tint = if (file.isFavorite) NexaWarning else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Box {
                     IconButton(onClick = { menuExpanded = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Outlined.MoreVert, contentDescription = "File options")
+                        Icon(appIcon(AppIconSlot.MORE), contentDescription = "File options")
                     }
                     FileContextMenu(
                         expanded = menuExpanded,
@@ -989,7 +989,7 @@ fun FileContextMenu(
         )
         DropdownMenuItem(
             text = { Text("Download offline") },
-            leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+            leadingIcon = { Icon(appIcon(AppIconSlot.DOWNLOAD), contentDescription = null) },
             onClick = { onDismiss(); onDownload() }
         )
         DropdownMenuItem(
@@ -1001,7 +1001,7 @@ fun FileContextMenu(
             text = { Text(if (file.isFavorite) "Remove favorite" else "Add to favorites") },
             leadingIcon = {
                 Icon(
-                    if (file.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                    appIcon(AppIconSlot.STAR, selected = file.isFavorite),
                     contentDescription = null
                 )
             },
@@ -1050,7 +1050,7 @@ fun FileContextMenu(
         DropdownMenuItem(
             text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
             leadingIcon = {
-                Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Icon(appIcon(AppIconSlot.TRASH), contentDescription = null, tint = MaterialTheme.colorScheme.error)
             },
             onClick = { onDismiss(); onDelete() }
         )
@@ -1106,7 +1106,7 @@ fun TopBarTransferShortcutButton(
                 }
             }
             Icon(
-                imageVector = Icons.Outlined.SwapVert,
+                imageVector = appIcon(AppIconSlot.TRANSFER),
                 contentDescription = if (activeCount > 0) "Active transfers: $activeCount" else "Transfers",
                 tint = if (activeCount > 0) primaryColor else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(20.dp)

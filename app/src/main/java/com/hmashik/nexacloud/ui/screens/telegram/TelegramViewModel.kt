@@ -20,7 +20,7 @@ import com.hmashik.nexacloud.domain.model.TransferStatus
 import com.hmashik.nexacloud.domain.model.UploadTask
 import com.hmashik.nexacloud.domain.model.UserPreferences
 import com.hmashik.nexacloud.domain.model.ViewMode
-import com.hmashik.nexacloud.firebase.sync.SyncRepository
+import com.hmashik.nexacloud.data.repository.SyncRepository
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthManager
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthStep
 import com.hmashik.nexacloud.telegram.client.TdLibClientManager
@@ -299,15 +299,28 @@ class TelegramViewModel @Inject constructor(
             val prefs = preferencesDataStore.preferencesFlow.first()
             var removed = 0
             var lastError: String? = null
-            selected.forEach { file ->
-                if (prefs.useRecycleBin) {
-                    fileRepository.deleteLocalOfflineCopy(file)
-                    fileRepository.moveToRecycleBin(file)
-                    removed++
-                } else {
-                    val res = fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
-                    if (res.isSuccess) removed++ else lastError = res.exceptionOrNull()?.localizedMessage
+            val total = selected.size
+            try {
+                selected.forEachIndexed { idx, file ->
+                    feedbackController.showOperationProgress(
+                        title = if (prefs.useRecycleBin) "Moving to Recycle Bin" else "Deleting Cloud Files",
+                        subject = "Selected files",
+                        processedItems = idx,
+                        totalItems = total,
+                        currentItemName = file.displayName,
+                        isDestructive = true
+                    )
+                    if (prefs.useRecycleBin) {
+                        fileRepository.deleteLocalOfflineCopy(file)
+                        fileRepository.moveToRecycleBin(file)
+                        removed++
+                    } else {
+                        val res = fileRepository.deleteCloudFilePermanently(file, deleteFromTelegram = true)
+                        if (res.isSuccess) removed++ else lastError = res.exceptionOrNull()?.localizedMessage
+                    }
                 }
+            } finally {
+                feedbackController.dismissOperationProgress()
             }
             selectedFileIdsFlow.value = emptySet()
             if (lastError != null && removed == 0) {
@@ -508,15 +521,60 @@ class TelegramViewModel @Inject constructor(
                 feedbackController.showInfoToast("\"${folder.name}\" has no cloud files to download.")
                 return@launch
             }
-            filesToDownload.forEach { file -> transferRepository.enqueueDownload(file) }
+            try {
+                filesToDownload.forEachIndexed { idx, file ->
+                    feedbackController.showOperationProgress(
+                        title = "Queueing Folder Downloads",
+                        subject = folder.name,
+                        processedItems = idx,
+                        totalItems = filesToDownload.size,
+                        currentItemName = file.displayName
+                    )
+                    transferRepository.enqueueDownload(file)
+                }
+            } finally {
+                feedbackController.dismissOperationProgress()
+            }
             feedbackController.showDownloadingToast("Downloading ${filesToDownload.size} file(s) from ${folder.name}…", 0)
         }
     }
 
-    fun createFolder(name: String, colorHex: String, iconName: String = "default") {
+    fun createFolder(
+        name: String,
+        colorHex: String,
+        iconName: String = "default",
+        customPhotoPath: String? = null
+    ) {
         viewModelScope.launch {
-            fileRepository.createFolder(name, currentFolderId.value, colorHex, iconName)
-            feedbackController.showSuccessToast("Created folder \"$name\"")
+            feedbackController.showOperationProgress(
+                title = "Creating Cloud Folder",
+                subject = name,
+                processedItems = 0,
+                totalItems = if (!customPhotoPath.isNullOrBlank()) 4 else 3,
+                currentItemName = "Initializing folder \"$name\"…"
+            )
+            try {
+                fileRepository.createFolder(
+                    name = name,
+                    parentId = currentFolderId.value,
+                    colorHex = colorHex,
+                    iconName = iconName,
+                    customPhotoPath = customPhotoPath
+                ) { step, total, label ->
+                    feedbackController.showOperationProgress(
+                        title = "Creating Cloud Folder",
+                        subject = name,
+                        processedItems = step,
+                        totalItems = total,
+                        currentItemName = label
+                    )
+                }
+                feedbackController.showSuccessToast("Created folder \"$name\"")
+            } catch (t: Throwable) {
+                feedbackController.showErrorToast(t.localizedMessage ?: "Failed to create folder.")
+            } finally {
+                feedbackController.dismissOperationProgress()
+            }
         }
     }
 
@@ -543,11 +601,23 @@ class TelegramViewModel @Inject constructor(
 
     fun deleteFolder(folder: CloudFolder) {
         viewModelScope.launch {
-            fileRepository.deleteFolder(folder)
-            if (currentFolderId.value == folder.id) {
-                currentFolderId.value = folder.parentId
+            feedbackController.showOperationProgress(
+                title = "Removing Folder",
+                subject = folder.name,
+                processedItems = 1,
+                totalItems = 2,
+                currentItemName = "Moving files back to Root…",
+                isDestructive = true
+            )
+            try {
+                fileRepository.deleteFolder(folder)
+                if (currentFolderId.value == folder.id) {
+                    currentFolderId.value = folder.parentId
+                }
+                feedbackController.showSuccessToast("Removed folder \"${folder.name}\" (files moved to Root)")
+            } finally {
+                feedbackController.dismissOperationProgress()
             }
-            feedbackController.showSuccessToast("Removed folder \"${folder.name}\" (files moved to Root)")
         }
     }
 
@@ -692,10 +762,13 @@ class TelegramViewModel @Inject constructor(
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
-            feedbackController.showSyncToast("Syncing folder-aware Telegram Cloud…")
+            feedbackController.showSyncToast("Syncing Telegram Cloud…", 0)
             runCatching {
-                fileRepository.performFolderAwareCloudSync(limitPerChat = 100)
+                fileRepository.performFolderAwareCloudSync(limitPerChat = 100) { pct, msg ->
+                    feedbackController.showSyncToast(msg, pct)
+                }
             }.onSuccess { stats ->
+                feedbackController.dismissToast()
                 if (stats.errors.isNotEmpty() && stats.newFilesDiscovered == 0 && stats.foldersSynced == 0) {
                     feedbackController.showErrorToast(stats.errors.first())
                 } else {

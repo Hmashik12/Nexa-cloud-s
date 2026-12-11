@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -45,18 +46,23 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -118,6 +124,7 @@ fun PrivateVaultScreen(
     var setupMismatch by remember { mutableStateOf<String?>(null) }
 
     var showAddMenu by remember { mutableStateOf(false) }
+    var showAddBottomSheet by remember { mutableStateOf(false) }
     var showAddFromCloudDialog by remember { mutableStateOf(false) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var renameFolderTarget by remember { mutableStateOf<VaultFolderEntity?>(null) }
@@ -212,7 +219,21 @@ fun PrivateVaultScreen(
         }
     }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.background) { innerPadding ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        floatingActionButton = {
+            if (state.isUnlocked) {
+                FloatingActionButton(
+                    onClick = { showAddBottomSheet = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("vault_fab_add")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add to Vault")
+                }
+            }
+        }
+    ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -253,60 +274,18 @@ fun PrivateVaultScreen(
 
                     if (state.isUnlocked) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable { showAddMenu = true }
-                                        .testTag("vault_add_menu_btn")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Outlined.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Add / Hide", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
-                                    }
-                                }
-                                DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
-                                        text = { Text("Hide Photos / Videos") },
-                                        onClick = {
-                                            showAddMenu = false
-                                            mediaPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                            )
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Outlined.UploadFile, contentDescription = null) },
-                                        text = { Text("Hide Audio / Documents") },
-                                        onClick = {
-                                            showAddMenu = false
-                                            documentPickerLauncher.launch(arrayOf("*/*"))
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, contentDescription = null) },
-                                        text = { Text("New Vault Folder") },
-                                        onClick = {
-                                            showAddMenu = false
-                                            showCreateFolderDialog = true
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
-                                        text = { Text("Hide a Cloud File") },
-                                        onClick = {
-                                            showAddMenu = false
-                                            showAddFromCloudDialog = true
-                                        }
-                                    )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = nexaSurfaceBorder(),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { viewModel.selectTab(VaultGalleryTab.SETTINGS) }
+                                    .testTag("vault_settings_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Outlined.Settings, contentDescription = "Vault Settings")
                                 }
                             }
 
@@ -1035,5 +1014,146 @@ fun PrivateVaultScreen(
                 viewModel.deleteFile(file)
             }
         )
+    }
+
+    if (showAddBottomSheet) {
+        VaultAddCategoryBottomSheet(
+            onDismiss = { showAddBottomSheet = false },
+            onPickPhotosVideos = {
+                mediaPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                )
+            },
+            onPickAudioDocs = {
+                documentPickerLauncher.launch(arrayOf("*/*"))
+            },
+            onCreateFolder = {
+                showCreateFolderDialog = true
+            },
+            onHideCloudFile = {
+                showAddFromCloudDialog = true
+            }
+        )
+    }
+}
+
+private data class VaultAddCardItem(
+    val id: String,
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val accent: Color
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VaultAddCategoryBottomSheet(
+    onDismiss: () -> Unit,
+    onPickPhotosVideos: () -> Unit,
+    onPickAudioDocs: () -> Unit,
+    onCreateFolder: () -> Unit,
+    onHideCloudFile: () -> Unit
+) {
+    RegisterModalBlur()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cards = listOf(
+        VaultAddCardItem("photos", "Photos / Videos", Icons.Outlined.PhotoLibrary, Color(0xFF10B981)),
+        VaultAddCardItem("docs", "Files & Audio", Icons.Outlined.UploadFile, Color(0xFF3B82F6)),
+        VaultAddCardItem("folder", "New Folder", Icons.Outlined.CreateNewFolder, Color(0xFF8B5CF6)),
+        VaultAddCardItem("cloud", "Hide Cloud File", Icons.Outlined.VisibilityOff, MaterialTheme.colorScheme.primary)
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 22.dp)
+        ) {
+            Text(
+                text = "Add to Private Vault",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Choose how to encrypt and hide items securely",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                cards.chunked(3).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { item ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(92.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        when (item.id) {
+                                            "photos" -> onPickPhotosVideos()
+                                            "docs" -> onPickAudioDocs()
+                                            "folder" -> onCreateFolder()
+                                            "cloud" -> onHideCloudFile()
+                                        }
+                                    }
+                                    .testTag("vault_add_cat_${item.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(item.accent.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = item.icon,
+                                            contentDescription = item.label,
+                                            tint = item.accent,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(7.dp))
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
     }
 }

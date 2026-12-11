@@ -24,21 +24,32 @@ import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.FileVersionInfo
 import com.hmashik.nexacloud.domain.model.StorageAnalytics
 import com.hmashik.nexacloud.domain.model.UserPreferences
-import com.hmashik.nexacloud.firebase.sync.SyncRepository
+import com.hmashik.nexacloud.data.remote.ImgbbUploadService
+import com.hmashik.nexacloud.data.repository.SyncRepository
 import com.hmashik.nexacloud.telegram.client.ChatAccessStatus
 import com.hmashik.nexacloud.telegram.client.TdLibClientManager
 import com.hmashik.nexacloud.telegram.download.TelegramDownloadService
 import org.drinkless.tdlib.TdApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -125,8 +136,11 @@ class FileRepository @Inject constructor(
     private val syncRepository: SyncRepository,
     private val telegramDownloadService: TelegramDownloadService,
     private val tdLibClientManager: TdLibClientManager,
+    private val imgbbUploadService: ImgbbUploadService,
     private val json: Json
 ) {
+    private val folderMutex = Mutex()
+
     fun observeActiveVisibleFiles(): Flow<List<CloudFile>> =
         fileDao.observeActiveVisibleFiles().map { list -> list.map { it.toDomain() } }
 
@@ -224,14 +238,97 @@ class FileRepository @Inject constructor(
         name: String,
         parentId: String,
         colorHex: String = "#3B82F6",
-        iconName: String = "default"
+        iconName: String = "default",
+        customPhotoPath: String? = null,
+        onProgress: suspend (step: Int, total: Int, label: String) -> Unit = { _, _, _ -> }
+    ): CloudFolder = folderMutex.withLock {
+        createFolderLocked(name, parentId, colorHex, iconName, customPhotoPath, onProgress)
+    }
+
+    private suspend fun createFolderLocked(
+        name: String,
+        parentId: String,
+        colorHex: String = "#3B82F6",
+        iconName: String = "default",
+        customPhotoPath: String? = null,
+        onProgress: suspend (step: Int, total: Int, label: String) -> Unit = { _, _, _ -> }
     ): CloudFolder {
+        val cleanName = tdLibClientManager.cleanFolderDisplayName(name).ifBlank { "Folder" }
+        val hasCustomPhoto = !customPhotoPath.isNullOrBlank() && File(customPhotoPath).exists()
+        val totalSteps = if (hasCustomPhoto) 4 else 3
+        onProgress(1, totalSteps, "Preparing \"$cleanName\"…")
+
+        var hostedCoverUrl: String? = null
+        if (hasCustomPhoto && customPhotoPath != null) {
+            val apiKey = runCatching { preferencesDataStore.preferencesFlow.first().imgbbApiKey }.getOrDefault("")
+            if (apiKey.isNotBlank()) {
+                onProgress(2, totalSteps, "Uploading group cover photo…")
+                hostedCoverUrl = imgbbUploadService.uploadImage(
+                    imageFile = File(customPhotoPath),
+                    apiKey = apiKey,
+                    name = cleanName
+                ).getOrNull()
+            } else {
+                onProgress(2, totalSteps, "Preparing custom group photo…")
+            }
+        }
+
+        val existingDuplicate = folderDao.getAllFoldersOnce().firstOrNull {
+            !it.isDeleted &&
+                it.parentId == parentId &&
+                tdLibClientManager.cleanFolderDisplayName(it.name).equals(cleanName, ignoreCase = true)
+        }
+        if (existingDuplicate != null) {
+            if (existingDuplicate.telegramChatId != 0L) {
+                if (hasCustomPhoto) {
+                    onProgress(totalSteps, totalSteps, "Updating Telegram group cover…")
+                    runCatching {
+                        tdLibClientManager.getOrCreateFolderStorageGroup(
+                            existingDuplicate.id,
+                            cleanName,
+                            existingDuplicate.colorHex,
+                            existingDuplicate.parentId,
+                            customPhotoPath
+                        )
+                    }
+                } else {
+                    onProgress(totalSteps, totalSteps, "Finalizing folder…")
+                }
+                return existingDuplicate.toDomain()
+            }
+            onProgress(totalSteps - 1, totalSteps, "Creating Telegram storage group…")
+            val chatId = runCatching {
+                tdLibClientManager.getOrCreateFolderStorageGroup(
+                    existingDuplicate.id,
+                    cleanName,
+                    existingDuplicate.colorHex,
+                    existingDuplicate.parentId,
+                    customPhotoPath
+                ).getOrNull()
+            }.getOrNull() ?: 0L
+            if (chatId != 0L) {
+                val updated = existingDuplicate.copy(name = cleanName, telegramChatId = chatId, syncPending = true)
+                folderDao.upsert(updated)
+                syncRepository.syncFolderNowOrQueue(updated.toDomain())
+                runCatching { syncNeXaCloudChatFolderTab() }
+                onProgress(totalSteps, totalSteps, "Ready")
+                return updated.toDomain()
+            }
+            onProgress(totalSteps, totalSteps, "Ready")
+            return existingDuplicate.toDomain()
+        }
+
         val now = System.currentTimeMillis()
-        val cleanName = name.trim().ifBlank { "Folder" }
-        val formattedTgTitle = tdLibClientManager.formatTelegramFolderGroupTitle(cleanName)
         val folderId = "fld_${UUID.randomUUID()}"
+        onProgress(totalSteps - 1, totalSteps, "Creating Telegram storage group…")
         val tgChatId = runCatching {
-            tdLibClientManager.getOrCreateFolderStorageGroup(folderId, formattedTgTitle, colorHex, parentId).getOrNull()
+            tdLibClientManager.getOrCreateFolderStorageGroup(
+                folderUuid = folderId,
+                folderName = cleanName,
+                accent = colorHex,
+                parentId = parentId,
+                customPhotoPath = customPhotoPath
+            ).getOrNull()
         }.getOrNull() ?: 0L
 
         val folder = CloudFolder(
@@ -247,9 +344,11 @@ class FileRepository @Inject constructor(
             syncPending = true,
             telegramChatId = tgChatId
         )
+        onProgress(totalSteps, totalSteps, "Adding to Nexa Cloud tab…")
         folderDao.upsert(folder.toEntity())
         syncRepository.syncFolderNowOrQueue(folder)
-        syncRepository.recordActivity("FOLDER_CREATED", folder.name, folder.id)
+        val details = if (!hostedCoverUrl.isNullOrBlank()) "Cover: $hostedCoverUrl" else ""
+        syncRepository.recordActivity("FOLDER_CREATED", folder.name, folder.id, details)
         runCatching { syncNeXaCloudChatFolderTab() }
         return folder
     }
@@ -257,13 +356,13 @@ class FileRepository @Inject constructor(
     suspend fun getFolderById(folderId: String): CloudFolder? =
         folderDao.getFolderById(folderId)?.toDomain()
 
-    suspend fun getOrInitializeFolderTelegramChat(folderId: String): Long {
+    suspend fun getOrInitializeFolderTelegramChat(folderId: String): Long = folderMutex.withLock {
         if (folderId.isBlank() || folderId == CloudFile.ROOT_FOLDER_ID) {
             val rootId = runCatching { tdLibClientManager.getOrCreateRootStorageGroup().getOrNull() }.getOrNull() ?: 0L
             runCatching { syncNeXaCloudChatFolderTab() }
-            return rootId
+            return@withLock rootId
         }
-        val existing = folderDao.getFolderById(folderId) ?: return 0L
+        val existing = folderDao.getFolderById(folderId) ?: return@withLock 0L
         if (existing.telegramChatId != 0L) {
             val access = tdLibClientManager.checkChatAccess(existing.telegramChatId)
             if (access == ChatAccessStatus.INACCESSIBLE) {
@@ -271,30 +370,30 @@ class FileRepository @Inject constructor(
                     "Telegram storage group for \"${existing.name}\" is no longer accessible. Recover or relink it instead of creating a duplicate group."
                 )
             }
-            runCatching { syncNeXaCloudChatFolderTab() }
-            return existing.telegramChatId
+            return@withLock existing.telegramChatId
         }
+        val cleanName = tdLibClientManager.cleanFolderDisplayName(existing.name).ifBlank { "Folder" }
         val discoveredExisting = runCatching {
             tdLibClientManager.findChatByFolderId(existing.id)?.id
         }.getOrNull()
-        val formattedTgTitle = tdLibClientManager.formatTelegramFolderGroupTitle(existing.name)
         val resolvedChatId = discoveredExisting ?: runCatching {
             tdLibClientManager.getOrCreateFolderStorageGroup(
                 folderUuid = existing.id,
-                folderName = formattedTgTitle,
+                folderName = cleanName,
                 accent = existing.colorHex,
                 parentId = existing.parentId
             ).getOrNull()
-        }.getOrNull() ?: return 0L
+        }.getOrNull() ?: return@withLock 0L
 
         val updated = existing.copy(
+            name = cleanName,
             telegramChatId = resolvedChatId,
             syncPending = true
         )
         folderDao.upsert(updated)
         syncRepository.syncFolderNowOrQueue(updated.toDomain())
         runCatching { syncNeXaCloudChatFolderTab() }
-        return resolvedChatId
+        return@withLock resolvedChatId
     }
 
     suspend fun updateFolderColor(folder: CloudFolder, colorHex: String) {
@@ -789,12 +888,16 @@ class FileRepository @Inject constructor(
         name: String,
         parentId: String,
         colorHex: String = "#3B82F6"
-    ): CloudFolder {
-        val clean = name.trim().ifBlank { "Folder" }
+    ): CloudFolder = folderMutex.withLock {
+        val clean = tdLibClientManager.cleanFolderDisplayName(name).ifBlank { "Folder" }
         val existing = folderDao.getAllFoldersOnce()
-            .firstOrNull { !it.isDeleted && it.parentId == parentId && it.name.equals(clean, ignoreCase = true) }
-        if (existing != null) return existing.toDomain()
-        return createFolder(clean, parentId, colorHex)
+            .firstOrNull {
+                !it.isDeleted &&
+                    it.parentId == parentId &&
+                    tdLibClientManager.cleanFolderDisplayName(it.name).equals(clean, ignoreCase = true)
+            }
+        if (existing != null) return@withLock existing.toDomain()
+        createFolderLocked(clean, parentId, colorHex)
     }
 
     suspend fun getNonDeletedFilesOnce(): List<CloudFile> {
@@ -831,18 +934,27 @@ class FileRepository @Inject constructor(
      * Resolves (creating when missing) the folder tree described by a "A/B/C" caption path and
      * returns the leaf folder id. A blank path resolves to the root folder.
      */
-    suspend fun findOrCreateFolderPath(path: String): String {
-        val segments = path.split('/').map { it.trim() }.filter { it.isNotBlank() }
-        if (segments.isEmpty()) return CloudFile.ROOT_FOLDER_ID
-        val existing = folderDao.getAllFoldersOnce().filter { !it.isDeleted }
+    suspend fun findOrCreateFolderPath(path: String): String = folderMutex.withLock {
+        val segments = path.split('/')
+            .map { tdLibClientManager.cleanFolderDisplayName(it) }
+            .filter { it.isNotBlank() }
+        if (segments.isEmpty()) return@withLock CloudFile.ROOT_FOLDER_ID
+        val existing = folderDao.getAllFoldersOnce().filter { !it.isDeleted }.toMutableList()
         var parentId = CloudFile.ROOT_FOLDER_ID
         for (segment in segments) {
             val match = existing.firstOrNull {
-                it.parentId == parentId && it.name.equals(segment, ignoreCase = true)
+                it.parentId == parentId &&
+                    tdLibClientManager.cleanFolderDisplayName(it.name).equals(segment, ignoreCase = true)
             }
-            parentId = match?.id ?: createFolder(segment, parentId).id
+            if (match != null) {
+                parentId = match.id
+            } else {
+                val created = createFolderLocked(segment, parentId)
+                existing.add(created.toEntity())
+                parentId = created.id
+            }
         }
-        return parentId
+        parentId
     }
 
     fun observeActivityTimeline(): Flow<List<ActivityEvent>> =
@@ -950,11 +1062,17 @@ class FileRepository @Inject constructor(
         )
     }
 
-    suspend fun performFolderAwareCloudSync(limitPerChat: Int = 100): CloudSyncStats {
-        syncRepository.triggerManualSync()
+    suspend fun performFolderAwareCloudSync(
+        limitPerChat: Int = 100,
+        onProgress: (percent: Int, message: String) -> Unit = { _, _ -> }
+    ): CloudSyncStats = coroutineScope {
+        onProgress(5, "Connecting to Telegram Cloud…")
+        val manualSyncJob = async { runCatching { syncRepository.triggerManualSync() } }
 
         if (tdLibClientManager.authorizationState.value !is TdApi.AuthorizationStateReady) {
-            return CloudSyncStats(
+            manualSyncJob.await()
+            onProgress(100, "Sync finished")
+            return@coroutineScope CloudSyncStats(
                 errors = listOf("Telegram is not connected. Connect Telegram to sync folder groups and files.")
             )
         }
@@ -963,20 +1081,39 @@ class FileRepository @Inject constructor(
         val inaccessibleNames = mutableListOf<String>()
         var foldersReconstructed = 0
 
-        // 1. Discover NexaCloud folder groups directly from Telegram descriptions
+        onProgress(15, "Scanning Telegram folder groups…")
+        // 1. Discover NexaCloud folder groups in parallel directly from Telegram descriptions
         val discoveredGroups = runCatching { tdLibClientManager.discoverNexaCloudFolderGroups() }
             .onFailure { errors += (it.localizedMessage ?: "Failed to scan Telegram folder groups.") }
             .getOrDefault(emptyList())
 
-        var existingFolders = folderDao.getAllFoldersOnce().filter { !it.isDeleted }.associateBy { it.id }.toMutableMap()
+        onProgress(28, "Mapping cloud folders…")
+
+        val existingFolders = folderDao.getAllFoldersOnce()
+            .filter { !it.isDeleted }
+            .associateBy { it.id }
+            .toMutableMap()
+        val foldersToBatchUpsert = mutableListOf<CloudFolder>()
         val now = System.currentTimeMillis()
+
+        // Strip emojis from any previously synced local folder names
+        for ((id, entity) in existingFolders.entries.toList()) {
+            val clean = tdLibClientManager.cleanFolderDisplayName(entity.name)
+            if (clean != entity.name && clean.isNotBlank()) {
+                val fixed = entity.copy(name = clean, syncPending = true)
+                existingFolders[id] = fixed
+                foldersToBatchUpsert += fixed.toDomain()
+            }
+        }
+
         for (group in discoveredGroups) {
             if (group.folderId == CloudFile.ROOT_FOLDER_ID) continue
+            val cleanGroupName = tdLibClientManager.cleanFolderDisplayName(group.name).ifBlank { "Folder" }
             val local = existingFolders[group.folderId]
             if (local == null) {
                 val restored = CloudFolder(
                     id = group.folderId,
-                    name = group.name,
+                    name = cleanGroupName,
                     parentId = group.parentId.ifBlank { CloudFile.ROOT_FOLDER_ID },
                     colorHex = if (group.accent.startsWith("#")) group.accent else "#3B82F6",
                     iconName = "default",
@@ -987,15 +1124,17 @@ class FileRepository @Inject constructor(
                     syncPending = true,
                     telegramChatId = group.chatId
                 )
-                folderDao.upsert(restored.toEntity())
-                syncRepository.syncFolderNowOrQueue(restored)
                 existingFolders[restored.id] = restored.toEntity()
+                foldersToBatchUpsert += restored
                 foldersReconstructed++
-            } else if (local.telegramChatId == 0L && group.chatId != 0L) {
-                val linked = local.copy(telegramChatId = group.chatId, syncPending = true)
-                folderDao.upsert(linked)
-                syncRepository.syncFolderNowOrQueue(linked.toDomain())
+            } else if ((local.telegramChatId == 0L && group.chatId != 0L) || local.name != cleanGroupName) {
+                val linked = local.copy(
+                    name = cleanGroupName,
+                    telegramChatId = if (local.telegramChatId == 0L) group.chatId else local.telegramChatId,
+                    syncPending = true
+                )
                 existingFolders[linked.id] = linked
+                foldersToBatchUpsert += linked.toDomain()
             }
         }
 
@@ -1008,14 +1147,19 @@ class FileRepository @Inject constructor(
             for (entity in existingFolders.values.toList()) {
                 if (entity.parentId !in validFolderIds && entity.id != recoveryFolder.id) {
                     val fixed = entity.copy(parentId = recoveryFolder.id, syncPending = true)
-                    folderDao.upsert(fixed)
-                    syncRepository.syncFolderNowOrQueue(fixed.toDomain())
                     existingFolders[fixed.id] = fixed
+                    foldersToBatchUpsert += fixed.toDomain()
                 }
             }
         }
 
-        // 2. Check folder group accessibility & assemble chats to scan
+        if (foldersToBatchUpsert.isNotEmpty()) {
+            val distinctFolders = foldersToBatchUpsert.distinctBy { it.id }
+            folderDao.upsertAll(distinctFolders.map { it.toEntity() })
+            syncRepository.syncFoldersBatchNowOrQueue(distinctFolders)
+        }
+
+        // 2. Check folder group accessibility in parallel & assemble chats to scan
         val rootGroupChatId = runCatching {
             discoveredGroups.firstOrNull { it.folderId == CloudFile.ROOT_FOLDER_ID }?.chatId
                 ?: tdLibClientManager.getOrCreateRootStorageGroup().getOrNull()
@@ -1025,16 +1169,25 @@ class FileRepository @Inject constructor(
         val chatsToScan = LinkedHashSet<Long>()
         if (rootGroupChatId != 0L) chatsToScan += rootGroupChatId
         if (savedMessagesChatId != 0L) chatsToScan += savedMessagesChatId
-        discoveredGroups.forEach { if (it.chatId != 0L) chatsToScan += it.chatId }
+        val discoveredChatIds = discoveredGroups.mapNotNull { it.chatId.takeIf { id -> id != 0L } }.toSet()
+        chatsToScan += discoveredChatIds
 
-        for (folderEntity in existingFolders.values) {
-            val chatId = folderEntity.telegramChatId
-            if (chatId != 0L) {
-                when (tdLibClientManager.checkChatAccess(chatId)) {
-                    ChatAccessStatus.ACCESSIBLE -> chatsToScan += chatId
-                    ChatAccessStatus.INACCESSIBLE -> inaccessibleNames += folderEntity.name
-                    ChatAccessStatus.NOT_CONNECTED -> Unit
+        val accessSemaphore = Semaphore(8)
+        val folderAccessChecks = existingFolders.values
+            .filter { it.telegramChatId != 0L && it.telegramChatId !in discoveredChatIds }
+            .map { folderEntity ->
+                async {
+                    accessSemaphore.withPermit {
+                        folderEntity to tdLibClientManager.checkChatAccess(folderEntity.telegramChatId)
+                    }
                 }
+            }
+            .awaitAll()
+        for ((folderEntity, status) in folderAccessChecks) {
+            when (status) {
+                ChatAccessStatus.ACCESSIBLE -> chatsToScan += folderEntity.telegramChatId
+                ChatAccessStatus.INACCESSIBLE -> inaccessibleNames += folderEntity.name
+                ChatAccessStatus.NOT_CONNECTED -> Unit
             }
         }
 
@@ -1051,6 +1204,31 @@ class FileRepository @Inject constructor(
         val existingFileUuids = existingLocalFiles.map { it.uuid }.toMutableSet()
         val deviceId = preferencesDataStore.getOrCreateDeviceId()
 
+        onProgress(35, "Fetching files across ${chatsToScan.size.coerceAtLeast(1)} chat(s)…")
+        // 3. Fetch chat histories in parallel (bounded concurrency)
+        val fetchSemaphore = Semaphore(6)
+        val completedChats = AtomicInteger(0)
+        val totalChats = chatsToScan.size.coerceAtLeast(1)
+        val fetchedPerChat = chatsToScan.map { chatId ->
+            async {
+                fetchSemaphore.withPermit {
+                    val result = runCatching {
+                        telegramDownloadService.fetchRecentChatFiles(chatId, limitPerChat)
+                    }.onFailure { err ->
+                        synchronized(errors) {
+                            errors += (err.localizedMessage ?: "Failed to read Telegram chat $chatId.")
+                        }
+                    }.getOrDefault(emptyList())
+                    val done = completedChats.incrementAndGet()
+                    val pct = 35 + ((done * 55) / totalChats)
+                    onProgress(pct.coerceIn(35, 90), "Syncing cloud ($done/$totalChats)…")
+                    result
+                }
+            }
+        }.awaitAll()
+
+        onProgress(93, "Updating local index…")
+
         var newFiles = 0
         var photos = 0
         var videos = 0
@@ -1059,14 +1237,9 @@ class FileRepository @Inject constructor(
         var other = 0
         var duplicatesSkipped = 0
         var orphanedRecoveryCount = 0
+        val newCloudFiles = mutableListOf<CloudFile>()
 
-        for (chatId in chatsToScan) {
-            val remoteItems = runCatching {
-                telegramDownloadService.fetchRecentChatFiles(chatId, limitPerChat)
-            }.onFailure { err ->
-                errors += (err.localizedMessage ?: "Failed to read Telegram chat $chatId.")
-            }.getOrDefault(emptyList())
-
+        for (remoteItems in fetchedPerChat) {
             for (item in remoteItems) {
                 val pair = item.chatId to item.messageId
                 val duplicateByMessage = pair in existingChatMessagePairs
@@ -1104,10 +1277,7 @@ class FileRepository @Inject constructor(
                     revision = 1L,
                     syncPending = true
                 )
-                registerUploadedFile(
-                    newCloudFile,
-                    destinationLabel = existingFolders[targetFolderId]?.name ?: UserPreferences.DEFAULT_STORAGE_DESTINATION_TITLE
-                )
+                newCloudFiles += newCloudFile
                 existingChatMessagePairs += pair
                 existingFileUuids += resolvedUuid
                 newFiles++
@@ -1120,6 +1290,16 @@ class FileRepository @Inject constructor(
                 }
             }
         }
+
+        // 4. Bulk commit discovered files to Room + batch Firebase RTDB write
+        if (newCloudFiles.isNotEmpty()) {
+            database.withTransaction {
+                fileDao.upsertAll(newCloudFiles.map { it.toEntity() })
+            }
+            syncRepository.syncFilesBatchNowOrQueue(newCloudFiles)
+        }
+
+        manualSyncJob.await()
 
         val stats = CloudSyncStats(
             foldersSynced = existingFolders.size,
@@ -1141,7 +1321,8 @@ class FileRepository @Inject constructor(
             "sync",
             "${stats.foldersSynced} folders • ${stats.newFilesDiscovered} new files"
         )
-        return stats
+        onProgress(100, "Cloud sync complete")
+        stats
     }
 
     private suspend fun ensureRecoveryFolder(): CloudFolder {

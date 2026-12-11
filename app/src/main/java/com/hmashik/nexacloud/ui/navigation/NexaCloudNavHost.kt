@@ -27,7 +27,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
-import com.hmashik.nexacloud.ui.components.NexaChiselIcons
+import com.hmashik.nexacloud.ui.components.AppIconSlot
+import com.hmashik.nexacloud.ui.components.LocalAppIconPack
+import com.hmashik.nexacloud.ui.components.resolveAppIcon
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,21 +69,16 @@ import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.SyncState
 import com.hmashik.nexacloud.domain.model.TransferStatus
 import com.hmashik.nexacloud.domain.model.UserPreferences
-import com.hmashik.nexacloud.firebase.auth.FirebaseAuthManager
-import com.hmashik.nexacloud.firebase.auth.FirebaseAuthUiState
-import com.hmashik.nexacloud.firebase.sync.SyncRepository
+import com.hmashik.nexacloud.data.repository.SyncRepository
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthManager
 import com.hmashik.nexacloud.telegram.auth.TelegramAuthStep
 import com.hmashik.nexacloud.ui.components.ConfirmExitDialog
 import com.hmashik.nexacloud.ui.components.FloatingBottomNavBar
 import com.hmashik.nexacloud.ui.components.LocalBackdropBlurController
-import com.hmashik.nexacloud.ui.components.NexaErrorBanner
 import com.hmashik.nexacloud.ui.components.NexaFeedbackController
 import com.hmashik.nexacloud.ui.components.NexaFeedbackOverlay
-import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.TelegramCloudNavIcon
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
-import com.hmashik.nexacloud.ui.screens.auth.FirebaseAuthScreen
 import com.hmashik.nexacloud.ui.screens.auth.NexaSplashScreen
 import com.hmashik.nexacloud.ui.screens.auth.OnboardingScreen
 import com.hmashik.nexacloud.ui.screens.auth.TelegramAuthScreen
@@ -116,8 +114,6 @@ import com.hmashik.nexacloud.ui.screens.tools.StorageAnalyzerScreen
 import com.hmashik.nexacloud.ui.screens.tools.ToolsHubScreen
 import com.hmashik.nexacloud.ui.screens.tools.TransfersScreen
 import com.hmashik.nexacloud.ui.screens.tools.ZipToolsScreen
-import com.hmashik.nexacloud.ui.screens.people.PeopleAlbumDetailScreen
-import com.hmashik.nexacloud.ui.screens.people.PeopleAlbumsScreen
 import com.hmashik.nexacloud.ui.screens.viewer.ImageViewerEditorScreen
 import com.hmashik.nexacloud.ui.screens.viewer.InAppFileViewerScreen
 import com.hmashik.nexacloud.ui.theme.LocalAnimationsEnabled
@@ -136,7 +132,6 @@ import javax.inject.Inject
 @HiltViewModel
 class AppViewModel @Inject constructor(
     private val telegramAuthManager: TelegramAuthManager,
-    private val firebaseAuthManager: FirebaseAuthManager,
     private val preferencesDataStore: PreferencesDataStore,
     syncRepository: SyncRepository,
     transferRepository: TransferRepository,
@@ -159,7 +154,7 @@ class AppViewModel @Inject constructor(
     init {
         telegramAuthManager.start()
         viewModelScope.launch {
-            delay(380L)
+            delay(3400L)
             _splashCompleted.value = true
         }
         viewModelScope.launch {
@@ -181,15 +176,6 @@ class AppViewModel @Inject constructor(
 
     val preferences: StateFlow<UserPreferences> = preferencesDataStore.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
-
-    val isFirebaseConnected: StateFlow<Boolean> = firebaseAuthManager.authStateFlow
-        .let { flow ->
-            kotlinx.coroutines.flow.flow {
-                flow.collect { emit(it is FirebaseAuthUiState.Authenticated) }
-            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), firebaseAuthManager.currentUid != null)
-        }
-
-    val isDeviceRevoked: StateFlow<Boolean> = syncRepository.isDeviceRevoked
 
     val activeTransferCount: StateFlow<Int> = transferRepository.observeActiveTransferCount()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -238,16 +224,6 @@ class AppViewModel @Inject constructor(
     fun completeOnboarding() {
         viewModelScope.launch { preferencesDataStore.setOnboardingCompleted(true) }
     }
-
-    fun dismissGmailSuggestion() {
-        viewModelScope.launch { preferencesDataStore.setGmailSuggestionDismissed(true) }
-    }
-
-    fun signOutFirebase() {
-        viewModelScope.launch {
-            firebaseAuthManager.signOut()
-        }
-    }
 }
 
 private enum class RootFlowStage {
@@ -272,8 +248,6 @@ fun NexaCloudRootShell(
 ) {
     val telegramStep by appViewModel.telegramAuthStep.collectAsStateWithLifecycle()
     val prefs by appViewModel.preferences.collectAsStateWithLifecycle()
-    val isFirebaseConnected by appViewModel.isFirebaseConnected.collectAsStateWithLifecycle()
-    val isDeviceRevoked by appViewModel.isDeviceRevoked.collectAsStateWithLifecycle()
     val splashMinElapsed by appViewModel.splashCompleted.collectAsStateWithLifecycle()
     val openTelegramAuthOnEnter by appViewModel.openTelegramAuthOnEnter.collectAsStateWithLifecycle()
 
@@ -313,15 +287,10 @@ fun NexaCloudRootShell(
 
                 RootFlowStage.MAIN -> {
                     val tgConnected = telegramStep is TelegramAuthStep.Ready
-                    val showGmailBanner = tgConnected && !isFirebaseConnected && !prefs.gmailSuggestionDismissed
                     AuthenticatedMainHost(
                         isTelegramConnected = tgConnected,
-                        isDeviceRevoked = isDeviceRevoked,
-                        showGmailLinkSuggestion = showGmailBanner,
                         openTelegramAuthInitially = openTelegramAuthOnEnter,
-                        onConsumedInitialAuth = { appViewModel.setOpenTelegramAuthOnEnter(false) },
-                        onDismissGmailSuggestion = { appViewModel.dismissGmailSuggestion() },
-                        onSignOutFirebase = { appViewModel.signOutFirebase() }
+                        onConsumedInitialAuth = { appViewModel.setOpenTelegramAuthOnEnter(false) }
                     )
                 }
             }
@@ -334,12 +303,8 @@ fun NexaCloudRootShell(
 @Composable
 private fun AuthenticatedMainHost(
     isTelegramConnected: Boolean,
-    isDeviceRevoked: Boolean,
-    showGmailLinkSuggestion: Boolean,
     openTelegramAuthInitially: Boolean,
-    onConsumedInitialAuth: () -> Unit,
-    onDismissGmailSuggestion: () -> Unit,
-    onSignOutFirebase: () -> Unit
+    onConsumedInitialAuth: () -> Unit
 ) {
     val navController = rememberNavController()
     val strings = LocalAppStrings.current
@@ -355,53 +320,56 @@ private fun AuthenticatedMainHost(
     val isBackdropBlurred = blurController?.isBlurred == true
     val animationsEnabled = LocalAnimationsEnabled.current
 
-    val topLevelTabs = listOf(
-        TopLevelTab(
-            id = "home",
-            route = AppRoute.Home,
-            label = strings.navHome,
-            icon = NexaChiselIcons.House,
-            filledIcon = NexaChiselIcons.HouseFilled,
-            testTag = "nav_home",
-            matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Home>() } == true }
-        ),
-        TopLevelTab(
-            id = "files",
-            route = AppRoute.Files(),
-            label = strings.navFiles,
-            icon = NexaChiselIcons.Folder,
-            filledIcon = NexaChiselIcons.FolderFilled,
-            testTag = "nav_files",
-            matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Files>() } == true }
-        ),
-        TopLevelTab(
-            id = "cloud",
-            route = AppRoute.Telegram(),
-            label = strings.navCloud,
-            icon = Icons.AutoMirrored.Outlined.Send,
-            filledIcon = Icons.AutoMirrored.Outlined.Send,
-            testTag = "nav_telegram",
-            matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Telegram>() } == true }
-        ),
-        TopLevelTab(
-            id = "search",
-            route = AppRoute.Search(),
-            label = strings.navSearch,
-            icon = NexaChiselIcons.Search,
-            filledIcon = NexaChiselIcons.SearchFilled,
-            testTag = "nav_search",
-            matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Search>() } == true }
-        ),
-        TopLevelTab(
-            id = "tools",
-            route = AppRoute.ToolsHub,
-            label = strings.navTools,
-            icon = NexaChiselIcons.GridTools,
-            filledIcon = NexaChiselIcons.GridToolsFilled,
-            testTag = "nav_tools",
-            matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.ToolsHub>() } == true }
+    val iconPack = LocalAppIconPack.current
+    val topLevelTabs = remember(strings, iconPack) {
+        listOf(
+            TopLevelTab(
+                id = "home",
+                route = AppRoute.Home,
+                label = strings.navHome,
+                icon = resolveAppIcon(iconPack, AppIconSlot.HOME, false),
+                filledIcon = resolveAppIcon(iconPack, AppIconSlot.HOME, true),
+                testTag = "nav_home",
+                matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Home>() } == true }
+            ),
+            TopLevelTab(
+                id = "files",
+                route = AppRoute.Files(),
+                label = strings.navFiles,
+                icon = resolveAppIcon(iconPack, AppIconSlot.FILES, false),
+                filledIcon = resolveAppIcon(iconPack, AppIconSlot.FILES, true),
+                testTag = "nav_files",
+                matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Files>() } == true }
+            ),
+            TopLevelTab(
+                id = "cloud",
+                route = AppRoute.Telegram(),
+                label = strings.navCloud,
+                icon = resolveAppIcon(iconPack, AppIconSlot.CLOUD, false),
+                filledIcon = resolveAppIcon(iconPack, AppIconSlot.CLOUD, true),
+                testTag = "nav_telegram",
+                matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Telegram>() } == true }
+            ),
+            TopLevelTab(
+                id = "search",
+                route = AppRoute.Search(),
+                label = strings.navSearch,
+                icon = resolveAppIcon(iconPack, AppIconSlot.SEARCH, false),
+                filledIcon = resolveAppIcon(iconPack, AppIconSlot.SEARCH, true),
+                testTag = "nav_search",
+                matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.Search>() } == true }
+            ),
+            TopLevelTab(
+                id = "tools",
+                route = AppRoute.ToolsHub,
+                label = strings.navTools,
+                icon = resolveAppIcon(iconPack, AppIconSlot.TOOLS, false),
+                filledIcon = resolveAppIcon(iconPack, AppIconSlot.TOOLS, true),
+                testTag = "nav_tools",
+                matchesDestination = { dest -> dest?.hierarchy?.any { it.hasRoute<AppRoute.ToolsHub>() } == true }
+            )
         )
-    )
+    }
 
     val activeTab = topLevelTabs.firstOrNull { it.matchesDestination(currentDestination) }
     val isTopLevelRoute = activeTab != null
@@ -450,24 +418,18 @@ private fun AuthenticatedMainHost(
                                             )
                                         }
                                     },
-                                    label = { Text(tab.label) },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
                             }
                         }
                     }
                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        if (isDeviceRevoked) {
-                            RevokedDeviceBanner(onSignOut = onSignOutFirebase)
-                        } else if (showGmailLinkSuggestion) {
-                            GmailLinkSuggestionBanner(
-                                onConnectGmail = {
-                                    onDismissGmailSuggestion()
-                                    navController.navigate(AppRoute.Settings)
-                                },
-                                onDismiss = onDismissGmailSuggestion
-                            )
-                        }
                         NexaNavHostContent(
                             navController = navController,
                             onNavigateTopLevel = { r -> navigateTopLevel(r, preserveTabState = false) },
@@ -478,17 +440,6 @@ private fun AuthenticatedMainHost(
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        if (isDeviceRevoked) {
-                            RevokedDeviceBanner(onSignOut = onSignOutFirebase)
-                        } else if (showGmailLinkSuggestion) {
-                            GmailLinkSuggestionBanner(
-                                onConnectGmail = {
-                                    onDismissGmailSuggestion()
-                                    navController.navigate(AppRoute.Settings)
-                                },
-                                onDismiss = onDismissGmailSuggestion
-                            )
-                        }
                         NexaNavHostContent(
                             navController = navController,
                             onNavigateTopLevel = { r -> navigateTopLevel(r, preserveTabState = false) },
@@ -499,12 +450,12 @@ private fun AuthenticatedMainHost(
                     AnimatedVisibility(
                         visible = isTopLevelRoute,
                         enter = if (animationsEnabled) {
-                            slideInVertically(initialOffsetY = { it }) + fadeIn()
+                            slideInVertically(animationSpec = tween(90), initialOffsetY = { it }) + fadeIn(tween(90))
                         } else {
                             fadeIn(tween(0))
                         },
                         exit = if (animationsEnabled) {
-                            slideOutVertically(targetOffsetY = { it }) + fadeOut()
+                            slideOutVertically(animationSpec = tween(75), targetOffsetY = { it }) + fadeOut(tween(75))
                         } else {
                             fadeOut(tween(0))
                         },
@@ -560,56 +511,6 @@ private fun AuthenticatedMainHost(
 }
 
 @Composable
-private fun RevokedDeviceBanner(onSignOut: () -> Unit) {
-    val strings = LocalAppStrings.current
-    NexaErrorBanner(
-        message = strings.connectGmailSubtitle,
-        actionLabel = strings.cancelLabel,
-        onAction = onSignOut,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-    )
-}
-
-@Composable
-private fun GmailLinkSuggestionBanner(
-    onConnectGmail: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val strings = LocalAppStrings.current
-    NexaGlassCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        elevation = 6.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = strings.gmailSyncSection,
-                    style = MaterialTheme.typography.titleSmall
-                )
-                Text(
-                    text = strings.connectGmailSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            androidx.compose.material3.TextButton(onClick = onDismiss) {
-                Text(strings.notNow)
-            }
-            androidx.compose.material3.Button(onClick = onConnectGmail) {
-                Text(strings.continueLabel)
-            }
-        }
-    }
-}
-
-@Composable
 private fun NexaNavHostContent(
     navController: androidx.navigation.NavHostController,
     onNavigateTopLevel: (AppRoute) -> Unit,
@@ -630,16 +531,16 @@ private fun NexaNavHostContent(
         startDestination = AppRoute.Home,
         modifier = modifier,
         enterTransition = {
-            fadeIn(animationSpec = tween(220)) + slideInHorizontally(tween(220)) { it / 18 }
+            fadeIn(animationSpec = tween(110)) + slideInHorizontally(tween(110)) { it / 24 }
         },
         exitTransition = {
-            fadeOut(animationSpec = tween(180))
+            fadeOut(animationSpec = tween(85))
         },
         popEnterTransition = {
-            fadeIn(animationSpec = tween(220)) + slideInHorizontally(tween(220)) { -it / 18 }
+            fadeIn(animationSpec = tween(110)) + slideInHorizontally(tween(110)) { -it / 24 }
         },
         popExitTransition = {
-            fadeOut(animationSpec = tween(180))
+            fadeOut(animationSpec = tween(85))
         }
     ) {
         composable<AppRoute.Home> {
@@ -661,14 +562,16 @@ private fun NexaNavHostContent(
                 onOpenStorageAnalyzer = { navController.navigate(AppRoute.StorageAnalyzer) },
                 onOpenImageViewer = openImageViewer,
                 onOpenInAppFileViewer = openInAppViewer,
-                onOpenMediaUploadBrowser = { targetFolderId ->
-                    navController.navigate(AppRoute.MediaUploadBrowser(targetFolderId = targetFolderId))
+                onOpenMediaUploadBrowser = { targetFolderId, mode, filter ->
+                    navController.navigate(
+                        AppRoute.MediaUploadBrowser(
+                            targetFolderId = targetFolderId,
+                            initialMode = mode,
+                            initialFilter = filter
+                        )
+                    )
                 },
-                onOpenTransfers = { navController.navigate(AppRoute.Transfers) },
-                onOpenPeopleAlbums = { navController.navigate(AppRoute.PeopleAlbums) },
-                onOpenPeopleAlbumDetail = { albumId ->
-                    navController.navigate(AppRoute.PeopleAlbumDetail(albumId = albumId))
-                }
+                onOpenTransfers = { navController.navigate(AppRoute.Transfers) }
             )
         }
 
@@ -700,8 +603,14 @@ private fun NexaNavHostContent(
                 },
                 onOpenImageViewer = openImageViewer,
                 onOpenInAppFileViewer = openInAppViewer,
-                onOpenMediaUploadBrowser = { targetFolderId ->
-                    navController.navigate(AppRoute.MediaUploadBrowser(targetFolderId = targetFolderId))
+                onOpenMediaUploadBrowser = { targetFolderId, mode, filter ->
+                    navController.navigate(
+                        AppRoute.MediaUploadBrowser(
+                            targetFolderId = targetFolderId,
+                            initialMode = mode,
+                            initialFilter = filter
+                        )
+                    )
                 }
             )
         }
@@ -783,6 +692,8 @@ private fun NexaNavHostContent(
             val args = backStackEntry.toRoute<AppRoute.MediaUploadBrowser>()
             MediaUploadBrowserScreen(
                 targetFolderId = args.targetFolderId,
+                initialMode = args.initialMode,
+                initialFilter = args.initialFilter,
                 onBack = { navController.popBackStack() },
                 onUploadsQueued = { navController.popBackStack() },
                 onOpenImageViewer = openImageViewer,
@@ -809,9 +720,6 @@ private fun NexaNavHostContent(
                 },
                 onOpenTelegramAuth = {
                     navController.navigate(AppRoute.TelegramAuth)
-                },
-                onOpenFirebaseAuth = {
-                    navController.navigate(AppRoute.FirebaseAuth)
                 },
                 onOpenSecurityAndBackup = {
                     navController.navigate(AppRoute.SecurityAndBackup)
@@ -950,24 +858,6 @@ private fun NexaNavHostContent(
             SecurityAndBackupScreen(onBack = { navController.popBackStack() })
         }
 
-        composable<AppRoute.PeopleAlbums> {
-            PeopleAlbumsScreen(
-                onBack = { navController.popBackStack() },
-                onOpenAlbumDetail = { albumId ->
-                    navController.navigate(AppRoute.PeopleAlbumDetail(albumId = albumId))
-                }
-            )
-        }
-
-        composable<AppRoute.PeopleAlbumDetail> { backStackEntry ->
-            val args = backStackEntry.toRoute<AppRoute.PeopleAlbumDetail>()
-            PeopleAlbumDetailScreen(
-                albumId = args.albumId,
-                onBack = { navController.popBackStack() },
-                onOpenImageViewer = openImageViewer
-            )
-        }
-
         composable<AppRoute.AppStorageManager> {
             AppStorageManagerScreen(onBack = { navController.popBackStack() })
         }
@@ -977,13 +867,6 @@ private fun NexaNavHostContent(
                 onBack = { navController.popBackStack() },
                 onAuthenticated = { navController.popBackStack() },
                 showBackButton = true
-            )
-        }
-
-        composable<AppRoute.FirebaseAuth> {
-            FirebaseAuthScreen(
-                onBack = { navController.popBackStack() },
-                onAuthenticated = { navController.popBackStack() }
             )
         }
     }

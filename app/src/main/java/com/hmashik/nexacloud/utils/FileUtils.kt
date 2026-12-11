@@ -66,8 +66,25 @@ object FileUtils {
     fun stageUriToTempFile(context: Context, uri: Uri, targetId: String): StagedLocalFile =
         stageUriToCacheSubdir(context, uri, "upload_staging", targetId)
 
+    fun createUploadStagingFile(context: Context, taskId: String, originalName: String): File {
+        val taskDir = File(File(context.cacheDir, "upload_staging"), taskId).apply { mkdirs() }
+        return File(taskDir, sanitizeFileName(originalName))
+    }
+
+    fun cleanupUploadStagingForTask(localTempPath: String?) {
+        if (localTempPath.isNullOrBlank()) return
+        val file = File(localTempPath)
+        val parent = file.parentFile
+        runCatching { file.delete() }
+        if (parent != null && parent.parentFile?.name == "upload_staging") {
+            runCatching { parent.deleteRecursively() }
+        }
+    }
+
     /**
      * Safely streams a SAF/MediaStore Uri into a specified subdirectory under app cacheDir.
+     * For upload_staging, places the file inside a task-scoped subfolder so the filename itself
+     * remains the exact original filename for Telegram upload.
      */
     fun stageUriToCacheSubdir(
         context: Context,
@@ -77,26 +94,39 @@ object FileUtils {
     ): StagedLocalFile {
         val fileName = queryDisplayName(context, uri)
         val mimeType = resolveMimeType(context, uri, fileName)
-        val targetDir = File(context.cacheDir, subdirName).apply { mkdirs() }
-        val tempFile = File(targetDir, "${targetId}_$fileName")
+        val tempFile = if (subdirName == "upload_staging") {
+            createUploadStagingFile(context, targetId, fileName)
+        } else {
+            val targetDir = File(context.cacheDir, subdirName).apply { mkdirs() }
+            File(targetDir, "${targetId}_$fileName")
+        }
         val digest = MessageDigest.getInstance("SHA-256")
         var totalBytes = 0L
 
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw IllegalStateException("Unable to open selected file stream.")
+        try {
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to open selected file stream.")
 
-        input.use { stream ->
-            FileOutputStream(tempFile).use { out ->
-                val buffer = ByteArray(STREAM_BUFFER_SIZE)
-                while (true) {
-                    val read = stream.read(buffer)
-                    if (read <= 0) break
-                    digest.update(buffer, 0, read)
-                    out.write(buffer, 0, read)
-                    totalBytes += read
+            input.use { stream ->
+                FileOutputStream(tempFile).use { out ->
+                    val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read <= 0) break
+                        digest.update(buffer, 0, read)
+                        out.write(buffer, 0, read)
+                        totalBytes += read
+                    }
+                    out.flush()
                 }
-                out.flush()
             }
+            if (totalBytes <= 0L) {
+                cleanupUploadStagingForTask(tempFile.absolutePath)
+                throw IllegalStateException("Selected file is empty (0 bytes).")
+            }
+        } catch (t: Throwable) {
+            cleanupUploadStagingForTask(tempFile.absolutePath)
+            throw t
         }
 
         val shaHex = digest.digest().joinToString("") { "%02x".format(it) }

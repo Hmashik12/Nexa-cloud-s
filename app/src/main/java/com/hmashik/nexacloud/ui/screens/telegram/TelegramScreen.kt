@@ -123,15 +123,17 @@ import com.hmashik.nexacloud.ui.components.FileVersionHistoryDialog
 import com.hmashik.nexacloud.ui.components.FolderListRow
 import com.hmashik.nexacloud.ui.components.ManageTagsDialog
 import com.hmashik.nexacloud.ui.components.MoveDestinationDialog
+import com.hmashik.nexacloud.ui.components.AppIconSlot
 import com.hmashik.nexacloud.ui.components.Nexa3DFolderIcon
-import com.hmashik.nexacloud.ui.components.NexaChiselIcons
 import com.hmashik.nexacloud.ui.components.NexaEmptyState
 import com.hmashik.nexacloud.ui.components.RenameItemDialog
 import com.hmashik.nexacloud.ui.components.StorageCleanupSuggestionCard
 import com.hmashik.nexacloud.ui.components.StorageQuotaDashboardWidget
 import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
+import com.hmashik.nexacloud.ui.components.UploadCategoryBottomSheet
 import com.hmashik.nexacloud.ui.components.UploadProgressRing
 import com.hmashik.nexacloud.ui.components.ViewModeSelectorButton
+import com.hmashik.nexacloud.ui.components.appIcon
 import com.hmashik.nexacloud.ui.theme.NexaError
 import com.hmashik.nexacloud.ui.components.Nexa3DGlassFab
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
@@ -158,7 +160,7 @@ fun TelegramScreen(
     onOpenLinkedChats: (initialChatId: Long) -> Unit = {},
     onOpenImageViewer: (filePath: String, title: String, cloudFileUuid: String) -> Unit,
     onOpenInAppFileViewer: (filePath: String, title: String, mimeType: String, cloudFileUuid: String) -> Unit = { _, _, _, _ -> },
-    onOpenMediaUploadBrowser: (targetFolderId: String) -> Unit = {},
+    onOpenMediaUploadBrowser: (targetFolderId: String, initialMode: String, initialFilter: String) -> Unit = { _, _, _ -> },
     viewModel: TelegramViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -208,7 +210,7 @@ fun TelegramScreen(
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var showLinkConversationSheet by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var showUploadMenu by remember { mutableStateOf(false) }
+    var showUploadSheet by remember { mutableStateOf(false) }
     var showFabMenu by remember { mutableStateOf(false) }
     var showBatchMoveDialog by remember { mutableStateOf(false) }
 
@@ -270,7 +272,7 @@ fun TelegramScreen(
                 ) {
                     if (state.currentFolderId != CloudFile.ROOT_FOLDER_ID) {
                         CircleIconButton(
-                            icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                            icon = appIcon(AppIconSlot.BACK),
                             contentDescription = "Back folder",
                             onClick = { viewModel.navigateUpFolder() }
                         )
@@ -280,12 +282,12 @@ fun TelegramScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircleIconButton(
-                            icon = NexaChiselIcons.Search,
+                            icon = appIcon(AppIconSlot.SEARCH),
                             contentDescription = "Search cloud",
                             onClick = { onOpenSearch(true) }
                         )
                         CircleIconButton(
-                            icon = Icons.Outlined.PhotoLibrary,
+                            icon = appIcon(AppIconSlot.GALLERY),
                             contentDescription = "Cloud Gallery",
                             onClick = onOpenCloudGallery,
                             testTag = "cloud_gallery_btn"
@@ -304,19 +306,19 @@ fun TelegramScreen(
                         )
                         Box {
                             CircleIconButton(
-                                icon = Icons.Outlined.MoreHoriz,
+                                icon = appIcon(AppIconSlot.MORE),
                                 contentDescription = "More Cloud actions",
                                 onClick = { showMoreMenu = true },
                                 testTag = "cloud_more_menu"
                             )
                             DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("Upload Photos & Videos") },
+                                    text = { Text("Upload Media / Files", fontWeight = FontWeight.SemiBold) },
                                     leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
                                     onClick = {
                                         showMoreMenu = false
                                         if (tgProfile == null) onOpenAuth()
-                                        else onOpenMediaUploadBrowser(state.currentFolderId)
+                                        else showUploadSheet = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -451,7 +453,7 @@ fun TelegramScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Sync,
+                                        imageVector = appIcon(AppIconSlot.SYNC),
                                         contentDescription = if (state.isSyncing) "Syncing Cloud" else "Sync Cloud",
                                         tint = if (state.isSyncing) {
                                             MaterialTheme.colorScheme.primary
@@ -602,65 +604,29 @@ fun TelegramScreen(
                 }
             }
 
-            // Upload (black pill with picker menu) + New folder (surface pill)
+            // Upload (primary pill opening UploadCategoryBottomSheet) + New folder (surface pill)
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        Button(
-                            onClick = {
-                                if (tgProfile == null) onOpenAuth() else showUploadMenu = true
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("cloud_upload_button")
-                        ) {
-                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(19.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.upload, fontWeight = FontWeight.SemiBold)
-                        }
-                        DropdownMenu(expanded = showUploadMenu, onDismissRequest = { showUploadMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Photos & Videos") },
-                                leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
-                                onClick = {
-                                    showUploadMenu = false
-                                    onOpenMediaUploadBrowser(state.currentFolderId)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Documents / Any File") },
-                                leadingIcon = { Icon(Icons.Outlined.InsertDriveFile, contentDescription = null) },
-                                onClick = {
-                                    showUploadMenu = false
-                                    uploadPicker.launch(arrayOf("*/*"))
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Upload Folder") },
-                                leadingIcon = { Icon(Icons.Outlined.DriveFolderUpload, contentDescription = null) },
-                                onClick = {
-                                    showUploadMenu = false
-                                    folderUploadPicker.launch(null)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Scan Document -> PDF") },
-                                leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null) },
-                                onClick = {
-                                    showUploadMenu = false
-                                    onOpenDocumentScanner()
-                                }
-                            )
-                        }
+                    Button(
+                        onClick = {
+                            if (tgProfile == null) onOpenAuth() else showUploadSheet = true
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .testTag("cloud_upload_button")
+                    ) {
+                        Icon(appIcon(AppIconSlot.UPLOAD), contentDescription = null, modifier = Modifier.size(19.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.upload, fontWeight = FontWeight.Bold)
                     }
                     Surface(
                         shape = CircleShape,
@@ -678,64 +644,14 @@ fun TelegramScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(19.dp))
+                            Icon(appIcon(AppIconSlot.CREATE_FOLDER), contentDescription = null, modifier = Modifier.size(19.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.newFolder, fontWeight = FontWeight.SemiBold)
+                            Text(strings.newFolder, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
 
-            // Active Uploading Progress Cards with circular progress ring + percentage
-            if (state.activeUploadsList.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = strings.uploadingLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        state.activeUploadsList.forEach { task ->
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = nexaSurfaceBorder(),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    UploadProgressRing(
-                                        progressFraction = task.progress,
-                                        size = 44.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = task.fileName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${FileUtils.formatBytes(task.uploadedBytes)} / ${FileUtils.formatBytes(task.totalBytes)} • ${FileUtils.formatSpeed(task.bytesPerSecond)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.cancelUpload(task.id) }) {
-                                        Icon(Icons.Outlined.Cancel, contentDescription = "Cancel upload", tint = NexaError)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             // Folders Section
             if (state.childFolders.isNotEmpty()) {
@@ -750,6 +666,7 @@ fun TelegramScreen(
                         Text(
                             text = "${state.childFolders.size}",
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -804,6 +721,7 @@ fun TelegramScreen(
                         Text(
                             text = "${state.filesInCurrentFolder.size}",
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -812,7 +730,7 @@ fun TelegramScreen(
                             text = if (inSelectionMode) "Cancel" else "Select",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable {
@@ -836,7 +754,9 @@ fun TelegramScreen(
                         title = "No Cloud Files Here",
                         subtitle = "Tap Upload to save files, photos, or folders directly to ${state.storageDestinationTitle}.",
                         actionLabel = "Upload Media",
-                        onAction = { onOpenMediaUploadBrowser(state.currentFolderId) }
+                        onAction = {
+                            if (tgProfile == null) onOpenAuth() else showUploadSheet = true
+                        }
                     )
                 }
             } else {
@@ -995,23 +915,15 @@ fun TelegramScreen(
             ) {
                 AnimatedVisibility(visible = showFabMenu, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FabQuickPill(Icons.Outlined.PhotoLibrary, "Photos & Videos") {
+                        FabQuickPill(appIcon(AppIconSlot.UPLOAD), "Upload Categories") {
                             showFabMenu = false
-                            if (tgProfile == null) onOpenAuth() else onOpenMediaUploadBrowser(state.currentFolderId)
+                            if (tgProfile == null) onOpenAuth() else showUploadSheet = true
                         }
-                        FabQuickPill(Icons.Outlined.InsertDriveFile, "Upload Files") {
-                            showFabMenu = false
-                            if (tgProfile == null) onOpenAuth() else uploadPicker.launch(arrayOf("*/*"))
-                        }
-                        FabQuickPill(Icons.Outlined.DriveFolderUpload, "Upload Folder") {
-                            showFabMenu = false
-                            if (tgProfile == null) onOpenAuth() else folderUploadPicker.launch(null)
-                        }
-                        FabQuickPill(Icons.Outlined.PictureAsPdf, "Scan Document") {
+                        FabQuickPill(appIcon(AppIconSlot.SCANNER), "Scan Document") {
                             showFabMenu = false
                             onOpenDocumentScanner()
                         }
-                        FabQuickPill(Icons.Outlined.CreateNewFolder, "New Folder") {
+                        FabQuickPill(appIcon(AppIconSlot.CREATE_FOLDER), "New Folder") {
                             showFabMenu = false
                             showCreateFolderDialog = true
                         }
@@ -1022,7 +934,7 @@ fun TelegramScreen(
                     modifier = Modifier.testTag("cloud_scroll_fab")
                 ) {
                     Icon(
-                        imageVector = if (showFabMenu) Icons.Outlined.Close else Icons.Outlined.Add,
+                        imageVector = if (showFabMenu) appIcon(AppIconSlot.CLOSE) else appIcon(AppIconSlot.ADD),
                         contentDescription = "Quick upload or create folder",
                         tint = MaterialTheme.colorScheme.onPrimary
                     )
@@ -1100,12 +1012,12 @@ fun TelegramScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        BatchActionPill(Icons.Outlined.Download, "Download", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchDownloadSelected() }
+                        BatchActionPill(appIcon(AppIconSlot.DOWNLOAD), "Download", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchDownloadSelected() }
                         BatchActionPill(Icons.Outlined.SaveAlt, "Save to Phone", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchSaveToDevice(context) }
-                        BatchActionPill(Icons.Outlined.Star, "Favorite", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchToggleFavoriteSelected() }
+                        BatchActionPill(appIcon(AppIconSlot.STAR, selected = true), "Favorite", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchToggleFavoriteSelected() }
                         BatchActionPill(Icons.Outlined.DriveFileMove, "Move", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { showBatchMoveDialog = true }
-                        BatchActionPill(Icons.Outlined.VisibilityOff, "Vault", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchHideSelectedToVault() }
-                        BatchActionPill(Icons.Outlined.Delete, "Delete", tint = Color(0xFFFCA5A5), pillBg = Color(0xFFFCA5A5).copy(alpha = 0.16f)) {
+                        BatchActionPill(appIcon(AppIconSlot.VAULT), "Vault", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchHideSelectedToVault() }
+                        BatchActionPill(appIcon(AppIconSlot.TRASH), "Delete", tint = Color(0xFFFCA5A5), pillBg = Color(0xFFFCA5A5).copy(alpha = 0.16f)) {
                             if (state.confirmBeforeDeleting) confirmBatchDelete = true
                             else viewModel.batchDeleteSelected()
                         }
@@ -1115,13 +1027,26 @@ fun TelegramScreen(
         }
     }
 
+    if (showUploadSheet) {
+        UploadCategoryBottomSheet(
+            destinationTitle = currentFolderObj?.name ?: state.storageDestinationTitle,
+            onDismiss = { showUploadSheet = false },
+            onSelectCategory = { mode, filter ->
+                onOpenMediaUploadBrowser(state.currentFolderId, mode, filter)
+            },
+            onPickSystemFiles = { uploadPicker.launch(arrayOf("*/*")) },
+            onPickSystemFolder = { folderUploadPicker.launch(null) },
+            onOpenDocumentScanner = onOpenDocumentScanner
+        )
+    }
+
     if (showCreateFolderDialog) {
         CreateFolderDialog(
             title = "New cloud folder",
             onDismiss = { showCreateFolderDialog = false },
-            onCreate = { name, colorHex, iconName ->
+            onCreate = { name, colorHex, iconName, customPhotoPath ->
                 showCreateFolderDialog = false
-                viewModel.createFolder(name, colorHex, iconName)
+                viewModel.createFolder(name, colorHex, iconName, customPhotoPath)
             }
         )
     }
@@ -1381,7 +1306,7 @@ private fun FabQuickPill(
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1407,7 +1332,7 @@ private fun BatchActionPill(
         ) {
             Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = tint, fontWeight = FontWeight.SemiBold)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = tint, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1506,7 +1431,7 @@ private fun CloudFolderGridCard(
             Text(
                 text = folder.name,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

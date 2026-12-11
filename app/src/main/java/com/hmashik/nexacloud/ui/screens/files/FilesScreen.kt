@@ -98,6 +98,8 @@ import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.domain.model.SortField
 import com.hmashik.nexacloud.domain.model.SortOrder
 import com.hmashik.nexacloud.domain.model.ViewMode
+import com.hmashik.nexacloud.ui.components.AppIconSlot
+import com.hmashik.nexacloud.ui.components.appIcon
 import com.hmashik.nexacloud.ui.components.ConfirmDeleteDialog
 import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.FilesScreenSkeleton
@@ -215,7 +217,7 @@ fun FilesScreen(
                     ) {
                         if (!state.isRootDirectory) {
                             CircleIconButton(
-                                icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                                icon = appIcon(AppIconSlot.BACK),
                                 contentDescription = "Up folder",
                                 onClick = { viewModel.navigateUp() }
                             )
@@ -225,7 +227,7 @@ fun FilesScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (state.files.isNotEmpty()) {
                                 CircleIconButton(
-                                    icon = Icons.Outlined.SelectAll,
+                                    icon = appIcon(AppIconSlot.SELECT_ALL),
                                     contentDescription = if (inSelectionMode) "Cancel multi-select" else "Select multiple files",
                                     onClick = {
                                         if (inSelectionMode) viewModel.clearSelection() else viewModel.selectAllFiles()
@@ -233,13 +235,13 @@ fun FilesScreen(
                                 )
                             }
                             CircleIconButton(
-                                icon = NexaChiselIcons.Search,
+                                icon = appIcon(AppIconSlot.SEARCH),
                                 contentDescription = "Search device files",
                                 onClick = onOpenSearch
                             )
                             Box {
                                 CircleIconButton(
-                                    icon = Icons.AutoMirrored.Outlined.Sort,
+                                    icon = appIcon(AppIconSlot.SORT),
                                     contentDescription = "Sort",
                                     onClick = { showSortMenu = true }
                                 )
@@ -375,7 +377,7 @@ fun FilesScreen(
                                 },
                                 shape = CircleShape
                             ) {
-                                Text("Grant Full Access")
+                                Text("Grant Full Access", fontWeight = FontWeight.Bold)
                             }
                             if (!state.hasMediaAccess && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 Button(
@@ -390,7 +392,7 @@ fun FilesScreen(
                                     },
                                     shape = CircleShape
                                 ) {
-                                    Text("Media Only")
+                                    Text("Media Only", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -443,7 +445,7 @@ fun FilesScreen(
                         Text(
                             text = folder.name,
                             style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
@@ -469,7 +471,7 @@ fun FilesScreen(
                             Text(
                                 text = folder.name,
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -499,7 +501,7 @@ fun FilesScreen(
                             Nexa3DFolderIcon(color = NexaPrimaryBlue, size = 68.dp)
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(folder.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(folder.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     text = if (state.viewMode == ViewMode.DETAILS) {
                                         "${folder.childCount} items • ${FileUtils.formatDateTime(folder.lastModified)}"
@@ -608,6 +610,7 @@ fun FilesScreen(
                             Text(
                                 text = "Select All",
                                 style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = barFg.copy(alpha = 0.88f),
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -617,6 +620,7 @@ fun FilesScreen(
                             Text(
                                 text = "Clear",
                                 style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = barFg.copy(alpha = 0.72f),
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -632,10 +636,10 @@ fun FilesScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        DeviceBatchPill(Icons.Outlined.CloudUpload, "Upload", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchUploadSelected() }
-                        DeviceBatchPill(Icons.Outlined.SaveAlt, "Save", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchSaveSelectedToNexaCloud() }
+                        DeviceBatchPill(appIcon(AppIconSlot.UPLOAD), "Upload", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchUploadSelected() }
+                        DeviceBatchPill(appIcon(AppIconSlot.DOWNLOAD), "Save", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchSaveSelectedToNexaCloud() }
                         DeviceBatchPill(Icons.Outlined.Archive, "ZIP", tint = barFg, pillBg = barFg.copy(alpha = 0.14f)) { viewModel.batchCompressSelected() }
-                        DeviceBatchPill(Icons.Outlined.Delete, "Delete", tint = Color(0xFFFCA5A5), pillBg = Color(0xFFFCA5A5).copy(alpha = 0.16f)) {
+                        DeviceBatchPill(appIcon(AppIconSlot.TRASH), "Delete", tint = Color(0xFFFCA5A5), pillBg = Color(0xFFFCA5A5).copy(alpha = 0.16f)) {
                             if (state.confirmBeforeDeleting) confirmBatchDelete = true
                             else viewModel.batchDeleteSelected()
                         }

@@ -156,7 +156,7 @@ fun CloudGallerySearchBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = NexaChiselIcons.Search,
+                imageVector = appIcon(AppIconSlot.SEARCH),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
@@ -449,7 +449,7 @@ fun CloudSortMenuButton(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Sort,
+                        imageVector = appIcon(AppIconSlot.SORT),
                         contentDescription = "Sort cloud files",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(18.dp)
@@ -487,7 +487,7 @@ fun CloudSortMenuButton(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Sort,
+                        imageVector = appIcon(AppIconSlot.SORT),
                         contentDescription = "Sort cloud files",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
@@ -620,7 +620,7 @@ fun StorageCleanupSuggestionCard(
                         shape = CircleShape,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(appIcon(AppIconSlot.DUPLICATES), contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Duplicates (${FileUtils.formatBytes(suggestion.duplicateReclaimableBytes)})",
@@ -635,7 +635,7 @@ fun StorageCleanupSuggestionCard(
                         shape = CircleShape,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(appIcon(AppIconSlot.CLEANUP), contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Clear Cache (${FileUtils.formatBytes(suggestion.largeCachedReclaimableBytes)})",

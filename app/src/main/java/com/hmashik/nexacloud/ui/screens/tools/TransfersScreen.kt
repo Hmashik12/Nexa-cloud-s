@@ -162,11 +162,12 @@ fun TransfersScreen(
                 }
                 TextButton(
                     onClick = {
-                        if (selectedTab == 0) viewModel.clearFinishedUploads()
-                        else viewModel.clearFinishedDownloads()
-                    }
+                        if (selectedTab == 0) viewModel.clearAllUploads()
+                        else viewModel.clearAllDownloads()
+                    },
+                    modifier = Modifier.testTag("transfers_clear_all_btn")
                 ) {
-                    Text(strings.clearDone, fontWeight = FontWeight.SemiBold)
+                    Text("Clear All", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -197,7 +198,7 @@ fun TransfersScreen(
                                 text = label,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -208,7 +209,21 @@ fun TransfersScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Smart Queue Status Filter + Wi-Fi Only chip
+            val hasFinished = if (selectedTab == 0) {
+                uploads.any {
+                    it.status == TransferStatus.COMPLETED ||
+                        it.status == TransferStatus.FAILED ||
+                        it.status == TransferStatus.CANCELLED
+                }
+            } else {
+                downloads.any {
+                    it.status == TransferStatus.COMPLETED ||
+                        it.status == TransferStatus.FAILED ||
+                        it.status == TransferStatus.CANCELLED
+                }
+            }
+
+            // Smart Queue Status Filter + Wi-Fi Only chip + Clear Done
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -218,10 +233,11 @@ fun TransfersScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf("ALL" to "All", "ACTIVE" to "Active", "HISTORY" to "History").forEach { (key, label) ->
+                    val chipSelected = statusFilter == key
                     FilterChip(
-                        selected = statusFilter == key,
+                        selected = chipSelected,
                         onClick = { statusFilter = key },
-                        label = { Text(label) },
+                        label = { Text(label, fontWeight = if (chipSelected) FontWeight.Bold else FontWeight.Medium) },
                         modifier = Modifier.testTag("transfer_filter_${key.lowercase()}")
                     )
                 }
@@ -229,9 +245,20 @@ fun TransfersScreen(
                     selected = prefs.wifiOnlyUploads,
                     onClick = { viewModel.setWifiOnlyUploads(!prefs.wifiOnlyUploads) },
                     leadingIcon = { Icon(Icons.Outlined.Wifi, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Wi-Fi Only") },
+                    label = { Text("Wi-Fi Only", fontWeight = if (prefs.wifiOnlyUploads) FontWeight.Bold else FontWeight.Medium) },
                     modifier = Modifier.testTag("transfer_wifi_only_chip")
                 )
+                if (hasFinished) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            if (selectedTab == 0) viewModel.clearFinishedUploads()
+                            else viewModel.clearFinishedDownloads()
+                        },
+                        label = { Text(strings.clearDone, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.testTag("transfer_clear_done_chip")
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -318,14 +345,24 @@ fun TransfersScreen(
                                 it.status == TransferStatus.QUEUED ||
                                 it.status == TransferStatus.WAITING_FOR_NETWORK ||
                                 it.status == TransferStatus.PAUSED
-                        }
+                        }.sortedWith(
+                            compareBy<UploadTask> { task ->
+                                when (task.status) {
+                                    TransferStatus.RUNNING -> 0
+                                    TransferStatus.QUEUED -> 1
+                                    TransferStatus.WAITING_FOR_NETWORK -> 2
+                                    TransferStatus.PAUSED -> 3
+                                    else -> 4
+                                }
+                            }.thenByDescending { it.updatedAt.takeIf { t -> t > 0 } ?: it.createdAt }
+                        )
                     }
                     val finished = remember(uploads) {
                         uploads.filter {
                             it.status == TransferStatus.COMPLETED ||
                                 it.status == TransferStatus.FAILED ||
                                 it.status == TransferStatus.CANCELLED
-                        }
+                        }.sortedByDescending { it.updatedAt.takeIf { t -> t > 0 } ?: it.createdAt }
                     }
 
                     LazyColumn(
@@ -447,14 +484,24 @@ fun TransfersScreen(
                                 it.status == TransferStatus.QUEUED ||
                                 it.status == TransferStatus.WAITING_FOR_NETWORK ||
                                 it.status == TransferStatus.PAUSED
-                        }
+                        }.sortedWith(
+                            compareBy<DownloadTask> { task ->
+                                when (task.status) {
+                                    TransferStatus.RUNNING -> 0
+                                    TransferStatus.QUEUED -> 1
+                                    TransferStatus.WAITING_FOR_NETWORK -> 2
+                                    TransferStatus.PAUSED -> 3
+                                    else -> 4
+                                }
+                            }.thenByDescending { it.updatedAt.takeIf { t -> t > 0 } ?: it.createdAt }
+                        )
                     }
                     val finished = remember(downloads) {
                         downloads.filter {
                             it.status == TransferStatus.COMPLETED ||
                                 it.status == TransferStatus.FAILED ||
                                 it.status == TransferStatus.CANCELLED
-                        }
+                        }.sortedByDescending { it.updatedAt.takeIf { t -> t > 0 } ?: it.createdAt }
                     }
 
                     LazyColumn(
@@ -615,7 +662,7 @@ private fun CategoryControlChip(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
             )
         }
@@ -778,7 +825,7 @@ private fun UploadTaskCard(
                     Text(
                         text = task.fileName,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1032,7 +1079,7 @@ private fun DownloadTaskCard(
                     Text(
                         text = task.fileName,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

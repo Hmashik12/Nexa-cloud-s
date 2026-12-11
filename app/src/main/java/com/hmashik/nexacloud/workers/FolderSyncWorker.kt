@@ -8,7 +8,7 @@ import androidx.work.WorkerParameters
 import com.hmashik.nexacloud.data.local.AutomationRuleDao
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.repository.TransferRepository
-import com.hmashik.nexacloud.firebase.sync.SyncRepository
+import com.hmashik.nexacloud.data.repository.SyncRepository
 import com.hmashik.nexacloud.ui.components.NexaFeedbackController
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject

@@ -45,6 +45,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -130,6 +131,7 @@ fun NexaFeedbackOverlay(
     val successDialog by controller.successDialog.collectAsStateWithLifecycle()
     val alertDialog by controller.alertDialog.collectAsStateWithLifecycle()
     val syncDialog by controller.syncDialog.collectAsStateWithLifecycle()
+    val operationProgress by controller.operationProgress.collectAsStateWithLifecycle()
     val tokens = LocalAppStyleTokens.current
     val isDark = tokens.isDark
 
@@ -391,6 +393,65 @@ fun NexaFeedbackOverlay(
             }
         }
     }
+
+    operationProgress?.let { op ->
+        RegisterModalBlur()
+        val accentColor = if (op.isDestructive) NexaError else MaterialTheme.colorScheme.primary
+        val fraction = if (op.totalItems > 0) {
+            (op.processedItems.toFloat() / op.totalItems.toFloat()).coerceIn(0f, 1f)
+        } else 0f
+        Dialog(onDismissRequest = {}) {
+            Surface(
+                shape = RoundedCornerShape(tokens.dialogCornerRadius),
+                color = MaterialTheme.colorScheme.surface,
+                border = nexaSurfaceBorder(),
+                tonalElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    UploadProgressRing(
+                        progressFraction = fraction,
+                        size = 64.dp,
+                        strokeWidth = 5.dp,
+                        progressColor = accentColor
+                    )
+                    Text(
+                        text = op.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "${op.subject} • ${op.processedItems} of ${op.totalItems}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        color = accentColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(CircleShape)
+                    )
+                    Text(
+                        text = op.currentItemName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -530,12 +591,15 @@ fun NexaCustomToastItem(
                     .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (state.type == FeedbackToastType.UPLOADING || state.type == FeedbackToastType.DOWNLOADING) {
+                val showProgressRing = state.type == FeedbackToastType.UPLOADING ||
+                    state.type == FeedbackToastType.DOWNLOADING ||
+                    (state.type == FeedbackToastType.SYNC && state.progressPercent != null)
+                if (showProgressRing) {
                     val pct = (state.progressPercent ?: 0).coerceIn(0, 100)
                     UploadProgressRing(
                         progressFraction = pct / 100f,
-                        size = 32.dp,
-                        strokeWidth = 3.dp,
+                        size = 34.dp,
+                        strokeWidth = 3.2.dp,
                         trackColor = accent.copy(alpha = 0.22f),
                         progressColor = accent,
                         showPercentage = false
@@ -573,16 +637,14 @@ fun NexaCustomToastItem(
                 Text(
                     text = state.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
                     color = contentColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
 
-                if (state.progressPercent != null &&
-                    (state.type == FeedbackToastType.UPLOADING || state.type == FeedbackToastType.DOWNLOADING)
-                ) {
+                if (state.progressPercent != null && showProgressRing) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "${state.progressPercent}%",

@@ -51,6 +51,15 @@ data class FeedbackSyncDialogState(
     val onRetry: (() -> Unit)? = null
 )
 
+data class OperationProgressState(
+    val title: String,
+    val subject: String,
+    val processedItems: Int,
+    val totalItems: Int,
+    val currentItemName: String,
+    val isDestructive: Boolean = false
+)
+
 @Singleton
 class NexaFeedbackController @Inject constructor() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -66,6 +75,9 @@ class NexaFeedbackController @Inject constructor() {
 
     private val _syncDialog = MutableStateFlow<FeedbackSyncDialogState?>(null)
     val syncDialog: StateFlow<FeedbackSyncDialogState?> = _syncDialog.asStateFlow()
+
+    private val _operationProgress = MutableStateFlow<OperationProgressState?>(null)
+    val operationProgress: StateFlow<OperationProgressState?> = _operationProgress.asStateFlow()
 
     private var dismissJob: Job? = null
     private var lastToastSignature: String? = null
@@ -122,8 +134,34 @@ class NexaFeedbackController @Inject constructor() {
         showAutoDismissToast(FeedbackToastType.INFO, message, durationMs)
     }
 
-    fun showSyncToast(message: String, durationMs: Long = 2800L) {
-        showAutoDismissToast(FeedbackToastType.SYNC, message, durationMs)
+    fun showSyncToast(message: String, progressPercent: Int? = null, durationMs: Long = 2800L) {
+        if (progressPercent != null) {
+            showProgressToast(FeedbackToastType.SYNC, message, progressPercent)
+        } else {
+            showAutoDismissToast(FeedbackToastType.SYNC, message, durationMs)
+        }
+    }
+
+    fun showOperationProgress(
+        title: String,
+        subject: String,
+        processedItems: Int,
+        totalItems: Int,
+        currentItemName: String,
+        isDestructive: Boolean = false
+    ) {
+        _operationProgress.value = OperationProgressState(
+            title = title,
+            subject = subject,
+            processedItems = processedItems.coerceAtLeast(0),
+            totalItems = totalItems.coerceAtLeast(1),
+            currentItemName = currentItemName,
+            isDestructive = isDestructive
+        )
+    }
+
+    fun dismissOperationProgress() {
+        _operationProgress.value = null
     }
 
     fun showNetworkToast(message: String, durationMs: Long = 3200L) {

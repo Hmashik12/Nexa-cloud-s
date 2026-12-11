@@ -389,7 +389,10 @@ class DeviceStorageRepository @Inject constructor(
             }
     }
 
-    suspend fun queryMediaFiles(category: FileCategory): List<DeviceFileItem> = withContext(Dispatchers.IO) {
+    suspend fun queryMediaFiles(
+        category: FileCategory,
+        limit: Int = Int.MAX_VALUE
+    ): List<DeviceFileItem> = withContext(Dispatchers.IO) {
         val uri = when (category) {
             FileCategory.IMAGES -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             FileCategory.VIDEOS -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -415,7 +418,7 @@ class DeviceStorageRepository @Inject constructor(
                 val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
                 val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
 
-                while (cursor.moveToNext() && results.size < 600) {
+                while (cursor.moveToNext() && results.size < limit) {
                     val id = cursor.getLong(idIdx)
                     val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
                     val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else File(path).name
@@ -439,6 +442,278 @@ class DeviceStorageRepository @Inject constructor(
         }
         results
     }
+
+    suspend fun queryFilesByExtensions(
+        extensions: Set<String>,
+        limit: Int = 500
+    ): List<DeviceFileItem> = withContext(Dispatchers.IO) {
+        val cleanExts = extensions.map { it.lowercase(Locale.ROOT).trimStart('.') }.toSet()
+        val uri = MediaStore.Files.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.MIME_TYPE
+        )
+        val sort = "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+        val results = mutableListOf<DeviceFileItem>()
+        val seenPaths = HashSet<String>()
+
+        runCatching {
+            context.contentResolver.query(uri, projection, null, null, sort)?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+
+                while (cursor.moveToNext() && results.size < limit) {
+                    val id = cursor.getLong(idIdx)
+                    val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else File(path).name
+                    if (name.isBlank()) continue
+                    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    if (ext !in cleanExts) continue
+                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                    if (size <= 0L) continue
+                    val modifiedSec = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null) ?: guessMime(name)
+                    val contentUri = ContentUris.withAppendedId(uri, id).toString()
+                    val key = path.ifBlank { contentUri }
+                    if (!seenPaths.add(key)) continue
+                    results += DeviceFileItem(
+                        path = key,
+                        name = name,
+                        sizeBytes = size,
+                        lastModified = modifiedSec * 1000L,
+                        mimeType = mime,
+                        isDirectory = false,
+                        contentUri = contentUri,
+                        isHidden = name.startsWith(".")
+                    )
+                }
+            }
+        }
+
+        if (results.size < limit && hasAllFilesAccess()) {
+            walkFilesBounded(getRootDirectory(), maxDepth = 5) { file ->
+                if (file.isFile && results.size < limit && !file.absolutePath.contains("/Android/")) {
+                    val ext = file.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    if (ext in cleanExts && file.length() > 0L && seenPaths.add(file.absolutePath)) {
+                        results += file.toDeviceItem()
+                    }
+                }
+            }
+        }
+
+        results.sortedByDescending { it.lastModified }
+    }
+
+    suspend fun queryVirtualDirectory(
+        relativePath: String,
+        showHidden: Boolean = false
+    ): List<DeviceFileItem> = withContext(Dispatchers.IO) {
+        val targetRel = relativePath.trim('/').trim()
+        val rootPath = getRootDirectory().absolutePath.trimEnd('/')
+        val uri = MediaStore.Files.getContentUri("external")
+        val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.MIME_TYPE
+            )
+        } else {
+            arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.MIME_TYPE
+            )
+        }
+
+        val folderCounts = linkedMapOf<String, Int>()
+        val folderModified = linkedMapOf<String, Long>()
+        val directFiles = mutableListOf<DeviceFileItem>()
+
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                projection,
+                null,
+                null,
+                "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else -1
+                val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(idIdx)
+                    val rawPath = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
+                    val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+                    val name = rawName.ifBlank { File(rawPath).name }
+                    if (name.isBlank()) continue
+                    if (!showHidden && name.startsWith(".")) continue
+
+                    val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                    val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null) ?: guessMime(name)
+                    if (mime == "inode/directory" || size <= 0L) continue
+
+                    val modifiedMs = (if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L) * 1000L
+                    val rawRel = if (relIdx >= 0) cursor.getString(relIdx).orEmpty() else ""
+                    val resolvedRel = when {
+                        rawRel.isNotBlank() -> rawRel.trim('/')
+                        rawPath.startsWith("$rootPath/") -> {
+                            File(rawPath).parent?.removePrefix(rootPath)?.trim('/').orEmpty()
+                        }
+                        else -> ""
+                    }
+
+                    if (!showHidden && resolvedRel.split('/').any { it.startsWith(".") }) continue
+
+                    if (resolvedRel.equals(targetRel, ignoreCase = true)) {
+                        val contentUri = ContentUris.withAppendedId(uri, id).toString()
+                        directFiles += DeviceFileItem(
+                            path = rawPath.ifBlank { contentUri },
+                            name = name,
+                            sizeBytes = size,
+                            lastModified = modifiedMs,
+                            mimeType = mime,
+                            isDirectory = false,
+                            contentUri = contentUri,
+                            isHidden = name.startsWith(".")
+                        )
+                    } else {
+                        val subName = when {
+                            targetRel.isEmpty() && resolvedRel.isNotEmpty() -> resolvedRel.substringBefore('/')
+                            targetRel.isNotEmpty() && resolvedRel.startsWith("$targetRel/", ignoreCase = true) ->
+                                resolvedRel.substring(targetRel.length + 1).substringBefore('/')
+                            else -> ""
+                        }
+                        if (subName.isNotBlank()) {
+                            folderCounts[subName] = (folderCounts[subName] ?: 0) + 1
+                            val prevMod = folderModified[subName] ?: 0L
+                            if (modifiedMs > prevMod) folderModified[subName] = modifiedMs
+                        }
+                    }
+                }
+            }
+        }
+
+        val dirs = folderCounts.entries.map { (folderName, count) ->
+            val relChild = if (targetRel.isEmpty()) folderName else "$targetRel/$folderName"
+            DeviceFileItem(
+                path = "$rootPath/$relChild",
+                name = folderName,
+                sizeBytes = 0L,
+                lastModified = folderModified[folderName] ?: 0L,
+                mimeType = "inode/directory",
+                isDirectory = true,
+                childCount = count,
+                contentUri = "",
+                isHidden = folderName.startsWith(".")
+            )
+        }.sortedBy { it.name.lowercase(Locale.ROOT) }
+
+        val files = directFiles.sortedBy { it.name.lowercase(Locale.ROOT) }
+        dirs + files
+    }
+
+    suspend fun queryVirtualFolderFilesRecursive(relativePath: String): List<Pair<String, DeviceFileItem>> =
+        withContext(Dispatchers.IO) {
+            val targetRel = relativePath.trim('/').trim()
+            val rootPath = getRootDirectory().absolutePath.trimEnd('/')
+            val uri = MediaStore.Files.getContentUri("external")
+            val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.DATA,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.MediaColumns.MIME_TYPE
+                )
+            } else {
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.DATA,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.MediaColumns.MIME_TYPE
+                )
+            }
+            val out = mutableListOf<Pair<String, DeviceFileItem>>()
+            runCatching {
+                context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    val relIdx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                    } else -1
+                    val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                    val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                    val mimeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idIdx)
+                        val rawPath = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
+                        val name = (if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else "").ifBlank { File(rawPath).name }
+                        val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                        val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null) ?: guessMime(name)
+                        if (name.isBlank() || mime == "inode/directory" || size <= 0L) continue
+                        val rawRel = if (relIdx >= 0) cursor.getString(relIdx).orEmpty() else ""
+                        val resolvedRel = when {
+                            rawRel.isNotBlank() -> rawRel.trim('/')
+                            rawPath.startsWith("$rootPath/") -> {
+                                File(rawPath).parent?.removePrefix(rootPath)?.trim('/').orEmpty()
+                            }
+                            else -> ""
+                        }
+                        val matches = if (targetRel.isEmpty()) true else {
+                            resolvedRel.equals(targetRel, ignoreCase = true) ||
+                                resolvedRel.startsWith("$targetRel/", ignoreCase = true)
+                        }
+                        if (!matches) continue
+                        val subRel = when {
+                            targetRel.isEmpty() -> resolvedRel
+                            resolvedRel.equals(targetRel, ignoreCase = true) -> ""
+                            else -> resolvedRel.substring(targetRel.length + 1)
+                        }
+                        val contentUri = ContentUris.withAppendedId(uri, id).toString()
+                        val modifiedMs = (if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L) * 1000L
+                        out += subRel to DeviceFileItem(
+                            path = rawPath.ifBlank { contentUri },
+                            name = name,
+                            sizeBytes = size,
+                            lastModified = modifiedMs,
+                            mimeType = mime,
+                            isDirectory = false,
+                            contentUri = contentUri,
+                            isHidden = name.startsWith(".")
+                        )
+                    }
+                }
+            }
+            out
+        }
 
     suspend fun searchDeviceFiles(query: String, category: FileCategory): List<DeviceFileItem> = withContext(Dispatchers.IO) {
         val clean = query.trim().lowercase(Locale.ROOT)

@@ -4,9 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import androidx.room.Room
 import androidx.work.WorkManager
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.database.FirebaseDatabase
 import com.hmashik.nexacloud.data.local.ActivityDao
 import com.hmashik.nexacloud.data.local.AutomationRuleDao
 import com.hmashik.nexacloud.data.local.DeviceDao
@@ -32,8 +29,6 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
-
-    private const val RTDB_URL = "https://bangla-status-a33da-default-rtdb.firebaseio.com"
 
     @Provides
     @Singleton
@@ -195,12 +190,17 @@ object AppModule {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_vault_items_categoryName ON vault_items(categoryName)")
             }
         }
+        val migration7To8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS person_albums")
+            }
+        }
         return Room.databaseBuilder(
             context,
             NexaCloudDatabase::class.java,
             "nexacloud.db"
         )
-            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7)
+            .addMigrations(migration1To2, migration2To3, migration3To4, migration4To5, migration5To6, migration6To7, migration7To8)
             .fallbackToDestructiveMigration(dropAllTables = false)
             .build()
     }
@@ -217,31 +217,7 @@ object AppModule {
     @Provides fun provideLinkedChatDao(db: NexaCloudDatabase): LinkedChatDao = db.linkedChatDao()
     @Provides fun provideAutomationRuleDao(db: NexaCloudDatabase): AutomationRuleDao = db.automationRuleDao()
     @Provides fun provideLoginActivityDao(db: NexaCloudDatabase): LoginActivityDao = db.loginActivityDao()
-    @Provides fun providePersonAlbumDao(db: NexaCloudDatabase): com.hmashik.nexacloud.data.local.PersonAlbumDao = db.personAlbumDao()
     @Provides fun provideVaultDao(db: NexaCloudDatabase): VaultDao = db.vaultDao()
-
-    private fun ensureFirebaseInitialized(context: Context): FirebaseApp? {
-        return FirebaseApp.getApps(context).firstOrNull()
-            ?: runCatching { FirebaseApp.initializeApp(context) }.getOrNull()
-    }
-
-    @Provides
-    @Singleton
-    fun provideFirebaseAuth(@ApplicationContext context: Context): FirebaseAuth? {
-        val app = ensureFirebaseInitialized(context) ?: return null
-        return runCatching { FirebaseAuth.getInstance(app) }.getOrNull()
-    }
-
-    @Provides
-    @Singleton
-    fun provideFirebaseDatabase(@ApplicationContext context: Context): FirebaseDatabase? {
-        val app = ensureFirebaseInitialized(context) ?: return null
-        return runCatching {
-            FirebaseDatabase.getInstance(app, RTDB_URL).apply {
-                runCatching { setPersistenceEnabled(true) }
-            }
-        }.getOrNull()
-    }
 
     @Provides
     @Singleton

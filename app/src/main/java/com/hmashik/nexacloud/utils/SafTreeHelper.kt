@@ -41,7 +41,7 @@ object SafTreeHelper {
     fun collectTreeEntries(
         context: Context,
         treeUri: Uri,
-        maxFiles: Int = 500
+        maxFiles: Int = Int.MAX_VALUE
     ): List<SafTreeEntry> {
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
             ?: return emptyList()
@@ -75,12 +75,14 @@ object SafTreeHelper {
                         if (childId.isNullOrBlank() || name.isNullOrBlank()) continue
                         if (name.startsWith(".")) continue
 
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR || mime == "inode/directory") {
                             queue.add(childId to (parentParts + name))
                         } else {
+                            val hasExplicitZeroSize = sizeIdx >= 0 && !cursor.isNull(sizeIdx) && cursor.getLong(sizeIdx) == 0L
+                            if (hasExplicitZeroSize) continue
                             val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
-                            val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
-                            val mod = if (modIdx >= 0) cursor.getLong(modIdx).coerceAtLeast(0L) else 0L
+                            val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx).coerceAtLeast(0L) else 0L
+                            val mod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx).coerceAtLeast(0L) else 0L
                             results += SafTreeEntry(
                                 uri = fileUri,
                                 relativeParentParts = parentParts,

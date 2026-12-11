@@ -1,14 +1,18 @@
 package com.hmashik.nexacloud.ui.components
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -80,14 +84,32 @@ fun CreateFolderDialog(
     initialColorHex: String = FolderColorPalette.first(),
     initialIconName: String = "default",
     onDismiss: () -> Unit,
-    onCreate: (name: String, colorHex: String, iconName: String) -> Unit
+    onCreate: (name: String, colorHex: String, iconName: String, customPhotoPath: String?) -> Unit
 ) {
     RegisterModalBlur()
+    val context = LocalContext.current
     var name by remember { mutableStateOf("") }
     var selectedHex by remember { mutableStateOf(initialColorHex) }
     var selectedIcon by remember { mutableStateOf(initialIconName) }
+    var customPhotoPath by remember { mutableStateOf<String?>(null) }
     val selectedColor = parseFolderColor(selectedHex)
     val tokens = LocalAppStyleTokens.current
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val staged = FileUtils.stageUriToCacheSubdir(
+                    context,
+                    uri,
+                    "folder_covers",
+                    java.util.UUID.randomUUID().toString()
+                )
+                customPhotoPath = staged.stagedFile.absolutePath
+            }
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -112,9 +134,51 @@ fun CreateFolderDialog(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Nexa3DFolderIcon(color = selectedColor, size = 80.dp, iconName = selectedIcon)
+                    val coverFile = customPhotoPath?.let { File(it) }?.takeIf { it.exists() }
+                    if (coverFile != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(88.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        ) {
+                            Image(
+                                painter = rememberAsyncImagePainter(model = coverFile),
+                                contentDescription = "Group photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        Nexa3DFolderIcon(color = selectedColor, size = 80.dp, iconName = selectedIcon)
+                    }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        },
+                        shape = CircleShape
+                    ) {
+                        Text(if (customPhotoPath != null) "Change group photo" else "Add group photo (ImgBB)", fontWeight = FontWeight.SemiBold)
+                    }
+                    if (customPhotoPath != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(onClick = { customPhotoPath = null }) {
+                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -146,7 +210,9 @@ fun CreateFolderDialog(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
-                        onClick = { if (name.isNotBlank()) onCreate(name.trim(), selectedHex, selectedIcon) },
+                        onClick = {
+                            if (name.isNotBlank()) onCreate(name.trim(), selectedHex, selectedIcon, customPhotoPath)
+                        },
                         enabled = name.isNotBlank(),
                         shape = CircleShape,
                         modifier = Modifier.testTag("create_folder_confirm_button")
@@ -775,217 +841,5 @@ private fun DetailRow(label: String, value: String) {
         Spacer(modifier = Modifier.height(4.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ManageTagsDialog(
-    file: CloudFile,
-    onDismiss: () -> Unit,
-    onSaveTags: (List<String>) -> Unit
-) {
-    RegisterModalBlur()
-    var tags by remember(file.uuid, file.tags) { mutableStateOf(file.tags) }
-    var newTag by remember { mutableStateOf("") }
-
-    val addPendingTag = {
-        val cleaned = newTag.trim().removePrefix("#")
-        if (cleaned.isNotEmpty() && tags.none { it.equals(cleaned, ignoreCase = true) }) {
-            tags = tags + cleaned
-        }
-        newTag = ""
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Text(
-                text = "Tags • ${file.displayName}",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = newTag,
-                        onValueChange = { newTag = it },
-                        label = { Text("Add tag") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = addPendingTag,
-                        enabled = newTag.trim().isNotEmpty()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = "Add tag"
-                        )
-                    }
-                }
-                if (tags.isEmpty()) {
-                    Text(
-                        text = "No tags yet. Add tags to organize and find this file quickly.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        tags.forEach { tag ->
-                            InputChip(
-                                selected = true,
-                                onClick = { tags = tags.filterNot { it == tag } },
-                                label = { Text("#$tag") },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Remove tag $tag",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val cleaned = newTag.trim().removePrefix("#")
-                    val finalTags = if (cleaned.isNotEmpty() && tags.none { it.equals(cleaned, ignoreCase = true) }) {
-                        tags + cleaned
-                    } else {
-                        tags
-                    }
-                    onSaveTags(finalTags)
-                    onDismiss()
-                },
-                shape = CircleShape
-            ) {
-                Text("Save", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-fun FileVersionHistoryDialog(
-    file: CloudFile,
-    versions: List<FileVersionInfo>,
-    onRecordSnapshot: () -> Unit,
-    onRestoreVersion: (FileVersionInfo) -> Unit,
-    onDismiss: () -> Unit
-) {
-    RegisterModalBlur()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        icon = {
-            Icon(
-                imageVector = Icons.Outlined.History,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
-        title = {
-            Text(
-                text = "Version History",
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = file.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (versions.isEmpty()) {
-                    Text(
-                        text = "No saved snapshots yet. Record a snapshot of the current file metadata and Telegram pointer.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(versions, key = { it.id }) { version ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = nexaSurfaceBorder(),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "v${version.versionNumber} • ${version.displayName}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${FileUtils.formatBytes(version.sizeBytes)} • ${FileUtils.formatDateTime(version.createdAt)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    TextButton(onClick = { onRestoreVersion(version) }) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Restore,
-                                            contentDescription = "Restore version ${version.versionNumber}",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Restore")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onRecordSnapshot, shape = CircleShape) {
-                Text("Save Snapshot", fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
 }
 

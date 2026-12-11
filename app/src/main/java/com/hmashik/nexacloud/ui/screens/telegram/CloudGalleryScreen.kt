@@ -233,7 +233,7 @@ fun CloudGalleryScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Header + Real-time Firebase Search Bar + Circular Storage Dashboard Widget + Filter Chips
+                    // Header + Real-time Cloud Search Bar + Circular Storage Dashboard Widget + Filter Chips
                     item(span = { GridItemSpan(columnCount) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Column {

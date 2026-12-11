@@ -3,16 +3,10 @@ package com.hmashik.nexacloud
 import android.content.ContextWrapper
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.hmashik.nexacloud.data.local.PersonAlbum
-import com.hmashik.nexacloud.data.local.PersonAlbumEntity
 import com.hmashik.nexacloud.data.local.PreferencesDataStore
 import com.hmashik.nexacloud.data.local.VaultFolderEntity
 import com.hmashik.nexacloud.data.local.VaultItemEntity
-import com.hmashik.nexacloud.data.local.toDomain
-import com.hmashik.nexacloud.data.local.toEntity
 import com.hmashik.nexacloud.data.repository.DeviceStorageRepository
-import com.hmashik.nexacloud.data.repository.FaceDescriptor
-import com.hmashik.nexacloud.data.repository.PeopleAlbumScanner
 import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.domain.model.FileCategory
 import com.hmashik.nexacloud.ui.screens.viewer.SiblingNavState
@@ -71,49 +65,18 @@ class NexaCloudV3PrdTest {
         assertEquals(24.dp, liquidGlassDark.cardCornerRadius)
         assertTrue(liquidGlassDark.useFloatingPillNav)
         assertTrue(liquidGlassDark.cardSurfaceAlpha < nexaPremiumDark.cardSurfaceAlpha)
-    }
 
-    @Test
-    fun peopleAlbumScanner_clustersSimilarDescriptorsAndSeparatesDistinctFaces() {
-        val vAlice1 = floatArrayOf(1f, 0f, 0f, 0f)
-        val vAlice2 = floatArrayOf(0.98f, 0.19f, 0f, 0f)
-        val vBob = floatArrayOf(0f, 0f, 1f, 0f)
+        val flatNeuLight = resolveAppStyleTokens(AppUiStyle.FLAT_NEUMORPHISM, isDark = false, primaryAccent = accent)
+        assertEquals(20.dp, flatNeuLight.cardCornerRadius)
+        assertTrue(flatNeuLight.useFloatingPillNav)
+        assertFalse(flatNeuLight.useBackdropBlur)
+        assertEquals(1f, flatNeuLight.cardSurfaceAlpha, 0.001f)
 
-        assertTrue(PeopleAlbumScanner.cosineSimilarity(vAlice1, vAlice2) > 0.84f)
-        assertEquals(0f, PeopleAlbumScanner.cosineSimilarity(vAlice1, vBob), 0.001f)
-
-        val clusters = PeopleAlbumScanner.clusterFaceDescriptors(
-            descriptors = listOf(
-                FaceDescriptor(vAlice1, "/photos/a1.jpg"),
-                FaceDescriptor(vBob, "/photos/b1.jpg"),
-                FaceDescriptor(vAlice2, "/photos/a2.jpg")
-            ),
-            threshold = 0.84f
-        )
-
-        assertEquals(2, clusters.size)
-        assertEquals(setOf("/photos/a1.jpg", "/photos/a2.jpg"), clusters[0])
-        assertEquals(setOf("/photos/b1.jpg"), clusters[1])
-    }
-
-    @Test
-    fun personAlbumMapping_roundTripsPathsAndHiddenFlag() {
-        val domain = PersonAlbum(
-            id = "person_42",
-            displayName = "Alice",
-            coverImageUri = "/face_thumbs/cover_42.jpg",
-            matchingPaths = listOf("/photos/1.jpg", "/photos/2.jpg"),
-            photoCount = 2,
-            isHidden = true
-        )
-        val entity: PersonAlbumEntity = domain.toEntity()
-        assertEquals("/photos/1.jpg;/photos/2.jpg", entity.matchingPathsCsv)
-
-        val roundTripped = entity.toDomain()
-        assertEquals(domain.id, roundTripped.id)
-        assertEquals(domain.displayName, roundTripped.displayName)
-        assertEquals(domain.matchingPaths, roundTripped.matchingPaths)
-        assertTrue(roundTripped.isHidden)
+        val flutterFlatLight = resolveAppStyleTokens(AppUiStyle.FLUTTER_FLAT, isDark = false, primaryAccent = accent)
+        assertEquals(16.dp, flutterFlatLight.cardCornerRadius)
+        assertTrue(flutterFlatLight.useFloatingPillNav)
+        assertFalse(flutterFlatLight.useBackdropBlur)
+        assertEquals(0.dp, flutterFlatLight.shadowElevation)
     }
 
     @Test

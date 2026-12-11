@@ -18,7 +18,6 @@ class NexaCloudV2FeaturesTest {
         assertEquals(2, prefs.maxConcurrentUploads)
         assertEquals(2, prefs.maxConcurrentDownloads)
         assertEquals(0L, prefs.appLockTimeoutSeconds)
-        assertFalse(prefs.peopleAlbumsEnabled)
         assertEquals("en", prefs.languageCode)
     }
 

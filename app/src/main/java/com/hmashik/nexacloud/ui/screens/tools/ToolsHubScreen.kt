@@ -64,8 +64,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.domain.model.TransferStatus
+import com.hmashik.nexacloud.ui.components.AppIconSlot
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
+import com.hmashik.nexacloud.ui.components.appIcon
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaTelegramBlue
@@ -155,11 +157,21 @@ fun ToolsHubScreen(
         // Style-Aware Storage Analyzer Hero Card
         item {
             val isM3 = tokens.style == AppUiStyle.MATERIAL_3
-            val heroShape = RoundedCornerShape((tokens.cardCornerRadius + 4.dp).coerceAtLeast(20.dp))
-            val heroFg = if (isM3) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
+            val isLightNeu = tokens.style == AppUiStyle.FLAT_NEUMORPHISM && !tokens.isDark
+            val isFlutterFlat = tokens.style == AppUiStyle.FLUTTER_FLAT
+            val useLightHeroFg = isM3 || isLightNeu || (isFlutterFlat && !tokens.isDark)
+            val heroShape = RoundedCornerShape((tokens.cardCornerRadius + 4.dp).coerceAtLeast(18.dp))
+            val heroFg = if (useLightHeroFg) MaterialTheme.colorScheme.onSurface else Color.White
             val heroSub = heroFg.copy(alpha = 0.74f)
-            val badgeBg = if (isM3) MaterialTheme.colorScheme.surface.copy(alpha = 0.72f) else Color(0xFF202A3E)
-            val badgeFg = if (isM3) MaterialTheme.colorScheme.onSurface else Color.White
+            val badgeBg = when {
+                isM3 -> MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                isLightNeu -> Color(0xFFE1E8F3)
+                isFlutterFlat && !tokens.isDark -> Color(0xFFE0F2FE)
+                isFlutterFlat && tokens.isDark -> Color(0xFF213049)
+                tokens.style == AppUiStyle.FLAT_NEUMORPHISM && tokens.isDark -> Color(0xFF26334A)
+                else -> Color(0xFF202A3E)
+            }
+            val badgeFg = if (useLightHeroFg) MaterialTheme.colorScheme.primary else Color.White
             val heroBg = when (tokens.style) {
                 AppUiStyle.MATERIAL_3 -> Brush.linearGradient(
                     listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.secondaryContainer)
@@ -167,14 +179,35 @@ fun ToolsHubScreen(
                 AppUiStyle.LIQUID_GLASS -> Brush.linearGradient(
                     listOf(Color(0xFF15243D).copy(alpha = 0.90f), Color(0xFF0E182B).copy(alpha = 0.94f))
                 )
+                AppUiStyle.FULL_GLASSMORPHISM -> Brush.linearGradient(
+                    listOf(
+                        Color(0xFF0E1733),
+                        Color(0xFF1E1B4B),
+                        Color(0xFF0C2E4E)
+                    )
+                )
                 AppUiStyle.NEXA_PREMIUM -> Brush.linearGradient(
                     listOf(Color(0xFF141B2D), Color(0xFF1A2540))
                 )
+                AppUiStyle.FLAT_NEUMORPHISM -> if (tokens.isDark) {
+                    Brush.linearGradient(listOf(Color(0xFF212B3E), Color(0xFF1A2232)))
+                } else {
+                    Brush.linearGradient(listOf(Color(0xFFF5F8FD), Color(0xFFEBEEF6)))
+                }
+                AppUiStyle.FLUTTER_FLAT -> if (tokens.isDark) {
+                    Brush.linearGradient(listOf(Color(0xFF182235), Color(0xFF182235)))
+                } else {
+                    Brush.linearGradient(listOf(Color.White, Color.White))
+                }
             }
-            val heroBorder = if (isM3) {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            } else {
-                BorderStroke(
+            val heroBorder = when (tokens.style) {
+                AppUiStyle.MATERIAL_3 -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                AppUiStyle.FLUTTER_FLAT -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                AppUiStyle.FLAT_NEUMORPHISM -> BorderStroke(
+                    1.25.dp,
+                    Brush.linearGradient(listOf(tokens.borderTopColor, tokens.borderBottomColor))
+                )
+                else -> BorderStroke(
                     1.dp,
                     Brush.linearGradient(
                         listOf(Color.White.copy(alpha = 0.22f), NexaTelegramBlue.copy(alpha = 0.35f))
@@ -185,7 +218,12 @@ fun ToolsHubScreen(
             Surface(
                 shape = heroShape,
                 color = Color.Transparent,
-                shadowElevation = if (isM3) 2.dp else 12.dp,
+                shadowElevation = when (tokens.style) {
+                    AppUiStyle.FLUTTER_FLAT -> 0.dp
+                    AppUiStyle.MATERIAL_3 -> 2.dp
+                    AppUiStyle.FLAT_NEUMORPHISM -> 5.dp
+                    else -> 12.dp
+                },
                 border = heroBorder,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -290,6 +328,7 @@ fun ToolsHubScreen(
                 Text(
                     text = "Clean up",
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 NexaGlassCard(
@@ -305,21 +344,21 @@ fun ToolsHubScreen(
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         ToolsMenuRow(
-                            icon = Icons.Outlined.ContentCopy,
+                            icon = appIcon(AppIconSlot.DUPLICATES),
                             title = "Duplicates",
                             subtitle = "Identical copies taking extra space",
                             onClick = onOpenDuplicateFinder
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         ToolsMenuRow(
-                            icon = Icons.Outlined.Delete,
+                            icon = appIcon(AppIconSlot.TRASH),
                             title = "Recycle bin",
                             subtitle = "Restore or permanently delete",
                             onClick = onOpenRecycleBin
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         ToolsMenuRow(
-                            icon = Icons.Outlined.CleaningServices,
+                            icon = appIcon(AppIconSlot.CLEANUP),
                             title = strings.storageManagerLabel,
                             subtitle = strings.storageManagerSubtitle,
                             onClick = onOpenAppStorageManager
@@ -335,6 +374,7 @@ fun ToolsHubScreen(
                 Text(
                     text = "Files",
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 NexaGlassCard(
@@ -343,14 +383,14 @@ fun ToolsHubScreen(
                 ) {
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
                         ToolsMenuRow(
-                            icon = Icons.Outlined.SwapVert,
+                            icon = appIcon(AppIconSlot.TRANSFER),
                             title = "Transfers & Queue",
                             subtitle = if (activeTransfersCount > 0) "$activeTransfersCount active • Live speed & ETA" else "Uploads, downloads & transfer history",
                             onClick = onOpenTransfers
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         ToolsMenuRow(
-                            icon = Icons.Outlined.Download,
+                            icon = appIcon(AppIconSlot.DOWNLOAD),
                             title = "Downloads",
                             subtitle = "Open your Downloads folder",
                             onClick = onOpenDownloads
@@ -385,7 +425,7 @@ fun ToolsHubScreen(
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         ToolsMenuRow(
-                            icon = Icons.Outlined.DocumentScanner,
+                            icon = appIcon(AppIconSlot.SCANNER),
                             title = "Scan Document → PDF",
                             subtitle = "Capture multi-page camera scans & save as PDF",
                             onClick = onOpenDocumentScanner
@@ -401,6 +441,7 @@ fun ToolsHubScreen(
                 Text(
                     text = "Smart Cloud Tools",
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 NexaGlassCard(
@@ -475,7 +516,7 @@ private fun ToolsMenuRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
             Text(
                 text = subtitle,

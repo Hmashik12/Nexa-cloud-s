@@ -40,7 +40,6 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DriveFolderUpload
-import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Lock
@@ -50,8 +49,6 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Upload
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,6 +84,7 @@ import coil.compose.rememberAsyncImagePainter
 import com.hmashik.nexacloud.domain.model.AppUiStyle
 import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.FileCategory
+import com.hmashik.nexacloud.ui.components.AppIconSlot
 import com.hmashik.nexacloud.ui.components.ConfirmDeleteDialog
 import com.hmashik.nexacloud.ui.components.CreateFolderDialog
 import com.hmashik.nexacloud.ui.components.DownloadToViewDialog
@@ -94,14 +92,13 @@ import com.hmashik.nexacloud.ui.components.FilePreviewDialog
 import com.hmashik.nexacloud.ui.components.FileTypeBadge
 import com.hmashik.nexacloud.ui.components.HomeScreenSkeleton
 import com.hmashik.nexacloud.ui.components.Nexa3DFolderIcon
-import com.hmashik.nexacloud.ui.components.NexaChiselIcons
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.StorageCleanupSuggestionCard
 import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
+import com.hmashik.nexacloud.ui.components.UploadCategoryBottomSheet
+import com.hmashik.nexacloud.ui.components.appIcon
 import com.hmashik.nexacloud.ui.components.nexaSurfaceBorder
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
-import com.hmashik.nexacloud.ui.screens.people.FaceScanProgressDialog
-import com.hmashik.nexacloud.ui.screens.people.PersonCoverAvatar
 import com.hmashik.nexacloud.ui.theme.LocalAppStyleTokens
 import com.hmashik.nexacloud.ui.theme.NexaAudioOrange
 import com.hmashik.nexacloud.ui.theme.NexaError
@@ -126,10 +123,8 @@ fun HomeScreen(
     onOpenStorageAnalyzer: () -> Unit,
     onOpenImageViewer: (filePath: String, title: String, cloudFileUuid: String) -> Unit,
     onOpenInAppFileViewer: (filePath: String, title: String, mimeType: String, cloudFileUuid: String) -> Unit = { _, _, _, _ -> },
-    onOpenMediaUploadBrowser: (targetFolderId: String) -> Unit = {},
+    onOpenMediaUploadBrowser: (targetFolderId: String, initialMode: String, initialFilter: String) -> Unit = { _, _, _ -> },
     onOpenTransfers: () -> Unit = {},
-    onOpenPeopleAlbums: () -> Unit = {},
-    onOpenPeopleAlbumDetail: (String) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -155,7 +150,7 @@ fun HomeScreen(
     }
 
     var showCreateFolderDialog by remember { mutableStateOf(false) }
-    var showUploadMenu by remember { mutableStateOf(false) }
+    var showUploadSheet by remember { mutableStateOf(false) }
     var downloadPromptFile by remember { mutableStateOf<CloudFile?>(null) }
     var previewFile by remember { mutableStateOf<CloudFile?>(null) }
     var confirmCleanupAction by remember { mutableStateOf<String?>(null) }
@@ -249,7 +244,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Person,
+                                    imageVector = appIcon(AppIconSlot.PROFILE),
                                     contentDescription = "Profile & Settings",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(28.dp)
@@ -292,7 +287,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = NexaChiselIcons.Search,
+                        imageVector = appIcon(AppIconSlot.SEARCH),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
@@ -310,17 +305,22 @@ fun HomeScreen(
         // Style-Aware Telegram Cloud Hero Card
         item {
             val isMaterial3 = tokens.style == AppUiStyle.MATERIAL_3
-            val heroShape = RoundedCornerShape((tokens.cardCornerRadius + 4.dp).coerceAtLeast(20.dp))
-            val heroTextColor = if (isMaterial3) MaterialTheme.colorScheme.onPrimaryContainer else Color.White
-            val heroSubtextColor = heroTextColor.copy(alpha = 0.76f)
-            val heroTileBg = if (isMaterial3) {
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-            } else if (tokens.style == AppUiStyle.LIQUID_GLASS) {
-                Color.White.copy(alpha = 0.14f)
-            } else {
-                Color(0xFF202A3E)
+            val isLightNeumorphic = tokens.style == AppUiStyle.FLAT_NEUMORPHISM && !tokens.isDark
+            val isFlutterFlat = tokens.style == AppUiStyle.FLUTTER_FLAT
+            val useLightHeroText = isMaterial3 || isLightNeumorphic || (isFlutterFlat && !tokens.isDark)
+            val heroShape = RoundedCornerShape((tokens.cardCornerRadius + 4.dp).coerceAtLeast(18.dp))
+            val heroTextColor = if (useLightHeroText) MaterialTheme.colorScheme.onSurface else Color.White
+            val heroSubtextColor = heroTextColor.copy(alpha = 0.74f)
+            val heroTileBg = when {
+                isMaterial3 -> MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                isLightNeumorphic -> Color(0xFFE1E8F3)
+                isFlutterFlat && !tokens.isDark -> Color(0xFFF1F5F9)
+                isFlutterFlat && tokens.isDark -> Color(0xFF213049)
+                tokens.style == AppUiStyle.FLAT_NEUMORPHISM && tokens.isDark -> Color(0xFF26334A)
+                tokens.style == AppUiStyle.LIQUID_GLASS -> Color.White.copy(alpha = 0.14f)
+                else -> Color(0xFF202A3E)
             }
-            val heroTileTextColor = if (isMaterial3) MaterialTheme.colorScheme.onSurface else Color.White
+            val heroTileTextColor = if (useLightHeroText) MaterialTheme.colorScheme.onSurface else Color.White
             val heroBgBrush = when (tokens.style) {
                 AppUiStyle.MATERIAL_3 -> Brush.linearGradient(
                     listOf(
@@ -334,17 +334,42 @@ fun HomeScreen(
                         Color(0xFF0E182B).copy(alpha = 0.94f)
                     )
                 )
+                AppUiStyle.FULL_GLASSMORPHISM -> Brush.linearGradient(
+                    listOf(
+                        Color(0xFF0E1733),
+                        Color(0xFF1E1B4B),
+                        Color(0xFF0C2E4E)
+                    )
+                )
                 AppUiStyle.NEXA_PREMIUM -> Brush.linearGradient(
                     listOf(
                         Color(0xFF141B2D),
                         Color(0xFF1A2540)
                     )
                 )
+                AppUiStyle.FLAT_NEUMORPHISM -> if (tokens.isDark) {
+                    Brush.linearGradient(listOf(Color(0xFF212B3E), Color(0xFF1A2232)))
+                } else {
+                    Brush.linearGradient(listOf(Color(0xFFF5F8FD), Color(0xFFEBEEF6)))
+                }
+                AppUiStyle.FLUTTER_FLAT -> if (tokens.isDark) {
+                    Brush.linearGradient(listOf(Color(0xFF182235), Color(0xFF182235)))
+                } else {
+                    Brush.linearGradient(listOf(Color.White, Color.White))
+                }
             }
-            val heroBorder = if (isMaterial3) {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            } else if (tokens.style == AppUiStyle.LIQUID_GLASS) {
-                BorderStroke(
+            val heroBorder = when (tokens.style) {
+                AppUiStyle.MATERIAL_3 -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                AppUiStyle.FLUTTER_FLAT -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                AppUiStyle.FLAT_NEUMORPHISM -> BorderStroke(
+                    1.25.dp,
+                    Brush.linearGradient(listOf(tokens.borderTopColor, tokens.borderBottomColor))
+                )
+                AppUiStyle.FULL_GLASSMORPHISM -> BorderStroke(
+                    1.35.dp,
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.65f), Color(0xFF00E5FF).copy(alpha = 0.45f)))
+                )
+                AppUiStyle.LIQUID_GLASS -> BorderStroke(
                     1.25.dp,
                     Brush.linearGradient(
                         listOf(
@@ -353,8 +378,7 @@ fun HomeScreen(
                         )
                     )
                 )
-            } else {
-                BorderStroke(
+                AppUiStyle.NEXA_PREMIUM -> BorderStroke(
                     1.dp,
                     Brush.linearGradient(
                         listOf(
@@ -368,7 +392,12 @@ fun HomeScreen(
             Surface(
                 shape = heroShape,
                 color = Color.Transparent,
-                shadowElevation = if (isMaterial3) 2.dp else 12.dp,
+                shadowElevation = when (tokens.style) {
+                    AppUiStyle.FLUTTER_FLAT -> 0.dp
+                    AppUiStyle.MATERIAL_3 -> 2.dp
+                    AppUiStyle.FLAT_NEUMORPHISM -> 5.dp
+                    else -> 12.dp
+                },
                 border = heroBorder,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -388,7 +417,7 @@ fun HomeScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                imageVector = appIcon(AppIconSlot.SEND),
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier
@@ -400,7 +429,7 @@ fun HomeScreen(
                         Text(
                             text = strings.telegramCloud,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = heroTextColor
                         )
                     }
@@ -417,6 +446,7 @@ fun HomeScreen(
                         Text(
                             text = if (state.totalCloudFiles == 1) "file" else "files",
                             style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             color = heroSubtextColor,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
@@ -432,48 +462,17 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            HeroActionTile(
-                                icon = Icons.Outlined.Upload,
-                                label = "Upload",
-                                tileColor = heroTileBg,
-                                contentColor = heroTileTextColor,
-                                cornerRadius = tokens.tileCornerRadius,
-                                onClick = { showUploadMenu = true },
-                                modifier = Modifier.fillMaxWidth().testTag("home_hero_upload")
-                            )
-                            DropdownMenu(
-                                expanded = showUploadMenu,
-                                onDismissRequest = { showUploadMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Photos & Videos") },
-                                    leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
-                                    onClick = {
-                                        showUploadMenu = false
-                                        onOpenMediaUploadBrowser(CloudFile.ROOT_FOLDER_ID)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Documents / Any File") },
-                                    leadingIcon = { Icon(Icons.Outlined.InsertDriveFile, contentDescription = null) },
-                                    onClick = {
-                                        showUploadMenu = false
-                                        uploadPicker.launch(arrayOf("*/*"))
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Upload Folder") },
-                                    leadingIcon = { Icon(Icons.Outlined.DriveFolderUpload, contentDescription = null) },
-                                    onClick = {
-                                        showUploadMenu = false
-                                        folderUploadPicker.launch(null)
-                                    }
-                                )
-                            }
-                        }
                         HeroActionTile(
-                            icon = Icons.Outlined.CreateNewFolder,
+                            icon = appIcon(AppIconSlot.UPLOAD),
+                            label = "Upload",
+                            tileColor = heroTileBg,
+                            contentColor = heroTileTextColor,
+                            cornerRadius = tokens.tileCornerRadius,
+                            onClick = { showUploadSheet = true },
+                            modifier = Modifier.weight(1f).testTag("home_hero_upload")
+                        )
+                        HeroActionTile(
+                            icon = appIcon(AppIconSlot.CREATE_FOLDER),
                             label = "Folder",
                             tileColor = heroTileBg,
                             contentColor = heroTileTextColor,
@@ -482,7 +481,7 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f).testTag("home_hero_folder")
                         )
                         HeroActionTile(
-                            icon = Icons.Outlined.Sync,
+                            icon = appIcon(AppIconSlot.SYNC),
                             label = if (state.isSyncing) "Syncing" else "Sync",
                             tileColor = if (state.isSyncing) NexaTelegramBlue.copy(alpha = 0.28f) else heroTileBg,
                             contentColor = heroTileTextColor,
@@ -534,6 +533,7 @@ fun HomeScreen(
                     Text(
                         text = "${state.totalCloudFolders}",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -558,7 +558,7 @@ fun HomeScreen(
                                     Text(
                                         text = folder.name,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -596,7 +596,7 @@ fun HomeScreen(
                                         .background(MaterialTheme.colorScheme.surfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Icon(appIcon(AppIconSlot.ADD), contentDescription = null, modifier = Modifier.size(20.dp))
                                 }
                                 Text(
                                     text = "New folder",
@@ -624,153 +624,32 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.padding(vertical = 6.dp)) {
                         LibraryMenuRow(
-                            icon = Icons.Outlined.PhotoLibrary,
+                            icon = appIcon(AppIconSlot.GALLERY),
                             title = "Photos & videos",
                             subtitle = "On this phone",
                             onClick = { onOpenDeviceLibrary("PHOTOS_VIDEOS") }
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         LibraryMenuRow(
-                            icon = Icons.Outlined.LibraryMusic,
+                            icon = appIcon(AppIconSlot.MUSIC),
                             title = "Music",
                             subtitle = "Songs, albums, playlists",
                             onClick = { onOpenDeviceLibrary("MUSIC") }
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         LibraryMenuRow(
-                            icon = Icons.Outlined.Lock,
+                            icon = appIcon(AppIconSlot.VAULT),
                             title = "Private Vault",
                             subtitle = "PIN & fingerprint protected",
                             onClick = onOpenPrivateVault
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         LibraryMenuRow(
-                            icon = Icons.Outlined.StarOutline,
+                            icon = appIcon(AppIconSlot.STAR, selected = false),
                             title = "Starred",
                             subtitle = "Cloud and device",
                             onClick = { onOpenDeviceLibrary("STARRED") }
                         )
-                    }
-                }
-            }
-        }
-
-        // People & Faces On-Device Strip
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "People & Faces",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${state.peopleAlbums.size}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        androidx.compose.material3.TextButton(
-                            onClick = { viewModel.rescanPeopleAlbums() },
-                            modifier = Modifier.testTag("home_people_scan_btn")
-                        ) {
-                            Text(if (state.peopleAlbums.isEmpty()) "Scan" else "Rescan")
-                        }
-                        androidx.compose.material3.TextButton(
-                            onClick = onOpenPeopleAlbums,
-                            modifier = Modifier.testTag("home_people_manage_btn")
-                        ) {
-                            Text("Manage")
-                        }
-                    }
-                }
-
-                if (state.peopleAlbums.isEmpty()) {
-                    NexaGlassCard(
-                        shape = RoundedCornerShape(tokens.cardCornerRadius),
-                        onClick = { viewModel.rescanPeopleAlbums() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("home_people_empty_card")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Face,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "On-Device People Albums",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Tap to group photos locally by face. Never uploaded.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(state.peopleAlbums, key = { it.id }) { album ->
-                            NexaGlassCard(
-                                shape = RoundedCornerShape(tokens.cardCornerRadius),
-                                onClick = { onOpenPeopleAlbumDetail(album.id) },
-                                modifier = Modifier
-                                    .width(114.dp)
-                                    .testTag("home_person_card_${album.id}")
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    PersonCoverAvatar(
-                                        coverUri = album.coverImageUri,
-                                        contentDescription = album.displayName,
-                                        size = 64.dp
-                                    )
-                                    Text(
-                                        text = album.displayName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${album.photoCount} photo${if (album.photoCount == 1) "" else "s"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -825,12 +704,12 @@ fun HomeScreen(
                             Text(
                                 text = strings.phoneStorage,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "${storage.usedPercent}%",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
@@ -911,7 +790,7 @@ fun HomeScreen(
                                         Text(
                                             text = titleText,
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -923,7 +802,7 @@ fun HomeScreen(
                                     }
                                     IconButton(onClick = { viewModel.toggleFavorite(file) }) {
                                         Icon(
-                                            imageVector = if (file.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                                            imageVector = appIcon(AppIconSlot.STAR, selected = file.isFavorite),
                                             contentDescription = "Favorite",
                                             tint = if (file.isFavorite) NexaWarning else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -943,13 +822,25 @@ fun HomeScreen(
         }
     }
 
+    if (showUploadSheet) {
+        UploadCategoryBottomSheet(
+            destinationTitle = "Telegram Cloud",
+            onDismiss = { showUploadSheet = false },
+            onSelectCategory = { mode, filter ->
+                onOpenMediaUploadBrowser(CloudFile.ROOT_FOLDER_ID, mode, filter)
+            },
+            onPickSystemFiles = { uploadPicker.launch(arrayOf("*/*")) },
+            onPickSystemFolder = { folderUploadPicker.launch(null) }
+        )
+    }
+
     if (showCreateFolderDialog) {
         CreateFolderDialog(
             title = strings.newFolder,
             onDismiss = { showCreateFolderDialog = false },
-            onCreate = { name, colorHex, iconName ->
+            onCreate = { name, colorHex, iconName, customPhotoPath ->
                 showCreateFolderDialog = false
-                viewModel.createFolder(name, colorHex, iconName)
+                viewModel.createFolder(name, colorHex, iconName, customPhotoPath)
             }
         )
     }
@@ -999,10 +890,6 @@ fun HomeScreen(
             }
         )
     }
-
-    state.faceScanProgress?.let { (scanned, total) ->
-        FaceScanProgressDialog(scanned = scanned, total = total)
-    }
 }
 
 @Composable
@@ -1050,7 +937,12 @@ private fun HeroActionTile(
                     }
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = contentColor)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = contentColor
+            )
         }
     }
 }
@@ -1088,7 +980,7 @@ private fun LibraryMenuRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
             Text(
                 text = subtitle,
@@ -1133,12 +1025,13 @@ private fun DeviceCountPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "$count",
                 style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

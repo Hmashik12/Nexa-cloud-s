@@ -103,7 +103,10 @@ data class CloudFile(
     }
 
     fun isNexaCloudMapped(): Boolean =
-        uuid.isNotBlank() && telegramChatId != 0L && telegramMessageId != 0L
+        uuid.isNotBlank() &&
+            telegramChatId != 0L &&
+            telegramMessageId != 0L &&
+            (telegramFileId != 0 || telegramRemoteFileId.isNotBlank())
 }
 
 enum class StorageDestinationType(val label: String) {
@@ -135,7 +138,10 @@ data class StorageDestinationChat(
 enum class AppUiStyle(val id: String, val title: String, val description: String) {
     NEXA_PREMIUM("nexa_premium", "Nexa Premium UI", "Modern dark neo-minimal, compact and glass-inspired. Pill bottom nav and blue accents."),
     MATERIAL_3("material_3", "Full Material Design 3", "Clean, consistent and familiar Android Material 3 visual language."),
-    LIQUID_GLASS("liquid_glass", "3D Liquid Glass", "Layered, translucent surfaces with soft depth, highlights and glass reflection.");
+    LIQUID_GLASS("liquid_glass", "3D Liquid Glass", "Layered, translucent surfaces with soft depth, highlights and glass reflection."),
+    FLAT_NEUMORPHISM("flat_neumorphism", "Flat Modern Neumorphism", "Soft sculpted surfaces with subtle directional highlights, tactile depth and floating capsule nav."),
+    FLUTTER_FLAT("flutter_flat", "Flutter Flat UI", "Crisp Flutter-inspired flat layers, whisper-thin 1dp hairlines, vivid accents and ultra-snappy tabs."),
+    FULL_GLASSMORPHISM("full_glassmorphism", "Full Glassmorphism UI", "Luminous frosted glass panels, prismatic gradients, translucent pill navigation and vivid specular borders.");
 
     companion object {
         fun fromId(id: String?): AppUiStyle {
@@ -158,7 +164,17 @@ enum class AppIconPack(
     MINIMAL_LINE("minimal_line", "Minimal Line", "Lightweight clean linework"),
     IOS_MODERN("ios_modern", "Cupertino Clean", "Compact pill-friendly rounded shapes"),
     DUO_ACCENT("duo_accent", "Duo Accent", "Bold rounded primary + outlined secondary"),
-    CLASSIC_MATERIAL("classic_material", "Classic Android", "Familiar balanced Material symbols");
+    CLASSIC_MATERIAL("classic_material", "Classic Android", "Familiar balanced Material symbols"),
+    NEON_GLOW("neon_glow", "Neon Glow", "Dual concentric luminous perimeter rings"),
+    PIXEL_RETRO("pixel_retro", "Pixel Retro", "Stepped 8-bit blocky arcade geometry"),
+    CAPSULE_PILL("capsule_pill", "Capsule Pill", "Stadium pill-framed compact glyphs"),
+    NEUMORPHIC_SOFT("neumorphic_soft", "Soft Bevel", "Sculpted soft-depth beveled strokes"),
+    FLUTTER_CUPS("flutter_cups", "Flutter Crisp", "Clean Flutter rounded outlines with pill accent"),
+    BRUTAL_STAMP("brutal_stamp", "Brutal Monolith", "Heavy 2.4dp industrial slab frames"),
+    HEX_CYBER("hex_cyber", "Hex Cyber", "Hexagonal futuristic HUD perimeter icons"),
+    MONO_INK("mono_ink", "Mono Ink", "Dual-weight calligraphic architectural ink"),
+    PASTEL_DUO("pastel_duo", "Pastel Duo", "Soft pastel tinted fills with crisp contours"),
+    WIRE_CAD("wire_cad", "Wireframe CAD", "Corner-bracketed engineering blueprint icons");
 
     companion object {
         fun fromId(id: String?): AppIconPack {
@@ -385,11 +401,10 @@ data class UserPreferences(
     val onboardingCompleted: Boolean = false,
     val languageCode: String = "en",
     val activeTelegramAccountId: Long = 0L,
-    val gmailSuggestionDismissed: Boolean = false,
+    val imgbbApiKey: String = "",
     val maxConcurrentUploads: Int = 2,
     val maxConcurrentDownloads: Int = 2,
     val appLockTimeoutSeconds: Long = 0L,
-    val peopleAlbumsEnabled: Boolean = false,
     val storageDestinationChatId: Long = 0L,
     val storageDestinationTitle: String = DEFAULT_STORAGE_DESTINATION_TITLE,
     val storageDestinationType: String = StorageDestinationType.OWN_GROUP.name,

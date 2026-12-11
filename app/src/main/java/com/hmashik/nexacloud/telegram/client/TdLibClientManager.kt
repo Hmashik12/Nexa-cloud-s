@@ -15,16 +15,29 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,6 +68,11 @@ class TdLibClientManager @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val clientCounter = AtomicLong(1L)
+
+    @Volatile
+    private var activeClientId: Long = 0L
+
     @Volatile
     private var client: Client? = null
 
@@ -64,17 +82,44 @@ class TdLibClientManager @Inject constructor(
     @Volatile
     private var hasExplicitDbSwitch = false
 
+    // Dedicated Add-Account Staging Client (Never closes active account session!)
     @Volatile
-    private var previousDbDirBeforeAddAccount: String? = null
+    private var addAccountClient: Client? = null
+
+    @Volatile
+    private var addAccountClientId: Long = 0L
+
+    @Volatile
+    private var addAccountDbDirName: String = ""
+
+    val isAddAccountInProgress = MutableStateFlow(false)
+    val addAccountAuthState = MutableStateFlow<TdApi.AuthorizationState?>(null)
+    val addAccountUser = MutableStateFlow<TdApi.User?>(null)
 
     private val _authorizationState = MutableStateFlow<TdApi.AuthorizationState?>(null)
     val authorizationState: StateFlow<TdApi.AuthorizationState?> = _authorizationState.asStateFlow()
+
+    val effectiveAuthorizationState: StateFlow<TdApi.AuthorizationState?> = combine(
+        isAddAccountInProgress,
+        addAccountAuthState,
+        _authorizationState
+    ) { inAddAccount, addState, activeState ->
+        if (inAddAccount) addState else activeState
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val _connectionStatus = MutableStateFlow<TelegramConnectionStatus>(TelegramConnectionStatus.Uninitialized)
     val connectionStatus: StateFlow<TelegramConnectionStatus> = _connectionStatus.asStateFlow()
 
     private val _currentUser = MutableStateFlow<TdApi.User?>(null)
     val currentUser: StateFlow<TdApi.User?> = _currentUser.asStateFlow()
+
+    val effectiveCurrentUser: StateFlow<TdApi.User?> = combine(
+        isAddAccountInProgress,
+        addAccountUser,
+        _currentUser
+    ) { inAddAccount, addUser, activeUser ->
+        if (inAddAccount) addUser else activeUser
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val _savedMessagesChatId = MutableStateFlow<Long?>(null)
     val savedMessagesChatId: StateFlow<Long?> = _savedMessagesChatId.asStateFlow()
@@ -94,6 +139,11 @@ class TdLibClientManager @Inject constructor(
     @Volatile
     private var trackedProfilePhotoFileId: Int = 0
 
+    private val rootGroupMutex = Mutex()
+    private val folderGroupMutex = Mutex()
+    private val folderChatCache = ConcurrentHashMap<String, Long>()
+    private val _chatFolders = MutableStateFlow<List<TdApi.ChatFolderInfo>>(emptyList())
+
     @Synchronized
     fun ensureInitialized(): Boolean {
         if (client != null) return true
@@ -110,10 +160,12 @@ class TdLibClientManager @Inject constructor(
                 }
             }
             Client.setLogMessageHandler(1) { _, _ -> /* suppress noisy TDLib logs in production */ }
+            val newClientId = clientCounter.incrementAndGet()
+            activeClientId = newClientId
             client = Client.create(
-                { obj -> handleUpdate(obj) },
-                { ex -> _clientInitError.value = ex.localizedMessage },
-                { ex -> _clientInitError.value = ex.localizedMessage }
+                { obj -> handleActiveUpdate(newClientId, obj) },
+                { ex -> if (activeClientId == newClientId) _clientInitError.value = ex.localizedMessage },
+                { ex -> if (activeClientId == newClientId) _clientInitError.value = ex.localizedMessage }
             )
             _clientInitError.value = null
             true
@@ -124,57 +176,116 @@ class TdLibClientManager @Inject constructor(
     }
 
     suspend fun switchAccountDbDirectory(dbDirectoryName: String, isAddAccountSession: Boolean = false) {
-        hasExplicitDbSwitch = true
-        if (isAddAccountSession && previousDbDirBeforeAddAccount == null) {
-            previousDbDirBeforeAddAccount = activeDbDirName
+        if (isAddAccountSession) {
+            beginAddNewAccountSession(dbDirectoryName)
+            return
         }
+        hasExplicitDbSwitch = true
         activeDbDirName = dbDirectoryName.ifBlank { "tdlib_db" }
         _currentUser.value = null
         _savedMessagesChatId.value = null
         _profilePhotoPath.value = null
         trackedProfilePhotoFileId = 0
+        folderChatCache.clear()
         _clientInitError.value = null
         _authorizationState.value = null
-        val existingClient = client
-        if (existingClient != null) {
-            runCatching { sendSuspend(TdApi.Close()) }
-        } else {
-            ensureInitialized()
+
+        val oldClient = client
+        client = null
+        val newClientId = clientCounter.incrementAndGet()
+        activeClientId = newClientId
+
+        if (oldClient != null) {
+            runCatching { oldClient.send(TdApi.Close()) { } }
+            kotlinx.coroutines.delay(100L)
+        }
+
+        try {
+            Client.setLogMessageHandler(1) { _, _ -> }
+            client = Client.create(
+                { obj -> handleActiveUpdate(newClientId, obj) },
+                { ex -> if (activeClientId == newClientId) _clientInitError.value = ex.localizedMessage },
+                { ex -> if (activeClientId == newClientId) _clientInitError.value = ex.localizedMessage }
+            )
+        } catch (t: Throwable) {
+            _clientInitError.value = t.localizedMessage
         }
     }
 
     suspend fun beginAddNewAccountSession(dbDirectoryName: String) {
-        switchAccountDbDirectory(dbDirectoryName, isAddAccountSession = true)
-    }
+        val oldAuth = addAccountClient
+        if (oldAuth != null) {
+            runCatching { oldAuth.send(TdApi.Close()) { } }
+        }
+        val newAuthId = clientCounter.incrementAndGet()
+        addAccountClientId = newAuthId
+        addAccountDbDirName = dbDirectoryName.ifBlank { "tdlib_db_acct_${System.currentTimeMillis()}" }
+        addAccountAuthState.value = null
+        addAccountUser.value = null
+        isAddAccountInProgress.value = true
 
-    suspend fun restorePreviousAccountIfAddAborted() {
-        val prev = previousDbDirBeforeAddAccount
-        if (!prev.isNullOrBlank() && prev != activeDbDirName) {
-            previousDbDirBeforeAddAccount = null
-            switchAccountDbDirectory(prev, isAddAccountSession = false)
-        } else {
-            previousDbDirBeforeAddAccount = null
-            hasExplicitDbSwitch = false
+        try {
+            Client.setLogMessageHandler(1) { _, _ -> }
+            addAccountClient = Client.create(
+                { obj -> handleAddAccountUpdate(newAuthId, obj) },
+                { ex -> if (addAccountClientId == newAuthId) _clientInitError.value = ex.localizedMessage },
+                { ex -> if (addAccountClientId == newAuthId) _clientInitError.value = ex.localizedMessage }
+            )
+        } catch (t: Throwable) {
+            _clientInitError.value = t.localizedMessage
         }
     }
 
-    private fun handleUpdate(obj: TdApi.Object) {
+    suspend fun restorePreviousAccountIfAddAborted() {
+        cancelAddAccountSession()
+    }
+
+    fun cancelAddAccountSession() {
+        val authCl = addAccountClient
+        if (authCl != null) {
+            runCatching { authCl.send(TdApi.Close()) { } }
+        }
+        addAccountClient = null
+        addAccountAuthState.value = null
+        addAccountUser.value = null
+        isAddAccountInProgress.value = false
+    }
+
+    fun deleteAccountFiles(dirName: String) {
+        if (dirName.isNotBlank() && dirName != "tdlib_db") {
+            runCatching {
+                File(context.noBackupFilesDir, dirName).deleteRecursively()
+                File(context.filesDir, "${dirName}_files").deleteRecursively()
+            }
+        }
+    }
+
+    private fun handleActiveUpdate(clientId: Long, obj: TdApi.Object) {
+        if (clientId != activeClientId) {
+            // Drop updates from outdated or closing clients!
+            return
+        }
         when (obj) {
             is TdApi.UpdateAuthorizationState -> {
                 _authorizationState.value = obj.authorizationState
                 when (obj.authorizationState) {
-                    is TdApi.AuthorizationStateWaitTdlibParameters -> sendTdlibParameters()
+                    is TdApi.AuthorizationStateWaitTdlibParameters -> sendTdlibParameters(client, activeDbDirName)
                     is TdApi.AuthorizationStateReady -> {
                         scope.launch { refreshCurrentUserAndSavedMessages() }
                     }
                     is TdApi.AuthorizationStateClosed -> {
-                        client = null
-                        _currentUser.value = null
-                        _savedMessagesChatId.value = null
-                        _profilePhotoPath.value = null
-                        trackedProfilePhotoFileId = 0
-                        _connectionStatus.value = TelegramConnectionStatus.Uninitialized
-                        ensureInitialized()
+                        if (clientId == activeClientId) {
+                            client = null
+                            _currentUser.value = null
+                            _savedMessagesChatId.value = null
+                            _profilePhotoPath.value = null
+                            trackedProfilePhotoFileId = 0
+                            folderChatCache.clear()
+                            _connectionStatus.value = TelegramConnectionStatus.Uninitialized
+                            if (!hasExplicitDbSwitch) {
+                                ensureInitialized()
+                            }
+                        }
                     }
                     else -> Unit
                 }
@@ -213,6 +324,9 @@ class TdLibClientManager @Inject constructor(
                     )
                 )
             }
+            is TdApi.UpdateChatFolders -> {
+                _chatFolders.value = obj.chatFolders?.toList().orEmpty()
+            }
             is TdApi.UpdateMessageSendFailed -> {
                 _messageSendEvents.tryEmit(
                     MessageSendEvent.Failed(
@@ -225,10 +339,99 @@ class TdLibClientManager @Inject constructor(
         }
     }
 
-    private fun sendTdlibParameters() {
-        val tdClient = client ?: return
-        val dbDir = File(context.noBackupFilesDir, activeDbDirName).apply { mkdirs() }
-        val filesDir = File(context.filesDir, "${activeDbDirName}_files").apply { mkdirs() }
+    private fun handleAddAccountUpdate(authClientId: Long, obj: TdApi.Object) {
+        if (authClientId != addAccountClientId) return
+        when (obj) {
+            is TdApi.UpdateAuthorizationState -> {
+                addAccountAuthState.value = obj.authorizationState
+                when (obj.authorizationState) {
+                    is TdApi.AuthorizationStateWaitTdlibParameters -> {
+                        sendTdlibParameters(addAccountClient, addAccountDbDirName)
+                    }
+                    is TdApi.AuthorizationStateReady -> {
+                        scope.launch { onAddAccountCompletedSuccessfully() }
+                    }
+                    is TdApi.AuthorizationStateClosed -> {
+                        if (authClientId == addAccountClientId) {
+                            addAccountClient = null
+                            addAccountAuthState.value = null
+                            addAccountUser.value = null
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            is TdApi.UpdateUser -> {
+                if (obj.user.id == addAccountUser.value?.id) {
+                    addAccountUser.value = obj.user
+                }
+            }
+        }
+    }
+
+    private suspend fun onAddAccountCompletedSuccessfully() {
+        val authCl = addAccountClient ?: return
+        runCatching {
+            val user = sendAddAccountSuspend<TdApi.User>(TdApi.GetMe())
+            addAccountUser.value = user
+            val fullName = listOf(user.firstName.orEmpty(), user.lastName.orEmpty())
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .ifBlank { "Telegram User" }
+            val username = user.usernames?.editableUsername?.takeIf { it.isNotBlank() }
+                ?: user.usernames?.activeUsernames?.firstOrNull()
+
+            val accountEntity = TelegramAccountEntity(
+                accountId = user.id,
+                phoneNumber = user.phoneNumber.orEmpty(),
+                fullName = fullName,
+                username = username,
+                dbDirectoryName = addAccountDbDirName,
+                isActive = true,
+                lastUsedAt = System.currentTimeMillis()
+            )
+            telegramAccountDao.upsert(accountEntity)
+            telegramAccountDao.setActiveAccount(user.id)
+            preferencesDataStore.setActiveTelegramAccountId(user.id)
+            loginActivityDao.upsert(
+                LoginActivityEntity(
+                    id = "tg_${user.id}_${System.currentTimeMillis()}",
+                    provider = "Telegram",
+                    accountLabel = user.phoneNumber.orEmpty().ifBlank { fullName },
+                    deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
+                    timestamp = System.currentTimeMillis(),
+                    status = "Success",
+                    isSuspicious = false
+                )
+            )
+
+            // Close old active client cleanly
+            val oldActiveClient = client
+            if (oldActiveClient != null) {
+                runCatching { oldActiveClient.send(TdApi.Close()) { } }
+            }
+
+            // Promote addAccountClient to activeClient!
+            activeDbDirName = addAccountDbDirName
+            activeClientId = addAccountClientId
+            client = authCl
+            _currentUser.value = user
+            _authorizationState.value = TdApi.AuthorizationStateReady()
+            addAccountClient = null
+            isAddAccountInProgress.value = false
+
+            requestProfilePhotoDownload(user)
+            val chat = sendSuspend<TdApi.Chat>(TdApi.CreatePrivateChat(user.id, false))
+            _savedMessagesChatId.value = chat.id
+        }.onFailure { err ->
+            _clientInitError.value = err.localizedMessage
+        }
+    }
+
+    private fun sendTdlibParameters(targetClient: Client?, dirName: String) {
+        val tdClient = targetClient ?: return
+        val dbDir = File(context.noBackupFilesDir, dirName).apply { mkdirs() }
+        val filesDir = File(context.filesDir, "${dirName}_files").apply { mkdirs() }
         val encryptionKey = keystoreCryptoManager.getOrCreateTdLibEncryptionKey()
 
         val params = TdApi.SetTdlibParameters(
@@ -250,14 +453,7 @@ class TdLibClientManager @Inject constructor(
 
         tdClient.send(params) { result ->
             if (result is TdApi.Error) {
-                // If an existing DB was encrypted with a different key after reinstall/reset, wipe and retry cleanly
-                if (result.code == 401) {
-                    dbDir.deleteRecursively()
-                    keystoreCryptoManager.clearTdLibEncryptionKey()
-                    sendTdlibParameters()
-                } else {
-                    _clientInitError.value = formatTdError(result.code, result.message)
-                }
+                _clientInitError.value = formatTdError(result.code, result.message)
             }
         }
     }
@@ -356,6 +552,53 @@ class TdLibClientManager @Inject constructor(
         return deferred.await()
     }
 
+    @Suppress("UNCHECKED_CAST")
+    suspend fun <T : TdApi.Object> sendAuthSuspend(function: TdApi.Function<T>): T {
+        val tdClient = if (isAddAccountInProgress.value) addAccountClient else client
+        if (tdClient == null) {
+            ensureInitialized()
+        }
+        val targetClient = (if (isAddAccountInProgress.value) addAccountClient else client)
+            ?: throw IllegalStateException("Telegram authentication client unavailable.")
+        val deferred = CompletableDeferred<T>()
+        targetClient.send(function, { obj ->
+            when (obj) {
+                is TdApi.Error -> deferred.completeExceptionally(
+                    TdLibException(obj.code, formatTdError(obj.code, obj.message))
+                )
+                else -> {
+                    runCatching { obj as T }
+                        .onSuccess { deferred.complete(it) }
+                        .onFailure { deferred.completeExceptionally(it) }
+                }
+            }
+        }, { ex ->
+            deferred.completeExceptionally(ex)
+        })
+        return deferred.await()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T : TdApi.Object> sendAddAccountSuspend(function: TdApi.Function<T>): T {
+        val tdClient = addAccountClient ?: throw IllegalStateException("Add account client unavailable.")
+        val deferred = CompletableDeferred<T>()
+        tdClient.send(function, { obj ->
+            when (obj) {
+                is TdApi.Error -> deferred.completeExceptionally(
+                    TdLibException(obj.code, formatTdError(obj.code, obj.message))
+                )
+                else -> {
+                    runCatching { obj as T }
+                        .onSuccess { deferred.complete(it) }
+                        .onFailure { deferred.completeExceptionally(it) }
+                }
+            }
+        }, { ex ->
+            deferred.completeExceptionally(ex)
+        })
+        return deferred.await()
+    }
+
     fun reconnect() {
         scope.launch {
             val tdClient = client
@@ -375,42 +618,49 @@ class TdLibClientManager @Inject constructor(
         val chats = sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), limit))
         val chatIds = chats.chatIds ?: LongArray(0)
         val savedId = _savedMessagesChatId.value
-        val results = mutableListOf<LoadedTelegramChat>()
-        for (chatId in chatIds) {
-            if (savedId != null && chatId == savedId) continue
-            val chat = runCatching { sendSuspend(TdApi.GetChat(chatId)) }.getOrNull() ?: continue
-            val title = chat.title?.trim()?.takeIf { it.isNotBlank() } ?: continue
-            var category = "CHATS"
-            var memberCount = 0
-            when (val type = chat.type) {
-                is TdApi.ChatTypePrivate, is TdApi.ChatTypeSecret -> {
-                    category = "CHATS"
-                    memberCount = 2
+        val semaphore = Semaphore(10)
+        return coroutineScope {
+            chatIds.filter { savedId == null || it != savedId }
+                .map { chatId ->
+                    async {
+                        semaphore.withPermit {
+                            val chat = runCatching { sendSuspend(TdApi.GetChat(chatId)) }.getOrNull() ?: return@withPermit null
+                            val title = chat.title?.trim()?.takeIf { it.isNotBlank() } ?: return@withPermit null
+                            var category = "CHATS"
+                            var memberCount = 0
+                            when (val type = chat.type) {
+                                is TdApi.ChatTypePrivate, is TdApi.ChatTypeSecret -> {
+                                    category = "CHATS"
+                                    memberCount = 2
+                                }
+                                is TdApi.ChatTypeBasicGroup -> {
+                                    category = "GROUPS"
+                                    memberCount = runCatching {
+                                        sendSuspend(TdApi.GetBasicGroup(type.basicGroupId)).memberCount
+                                    }.getOrDefault(0)
+                                }
+                                is TdApi.ChatTypeSupergroup -> {
+                                    val supergroup = runCatching {
+                                        sendSuspend(TdApi.GetSupergroup(type.supergroupId))
+                                    }.getOrNull()
+                                    category = if (supergroup?.isChannel == true) "CHANNELS" else "GROUPS"
+                                    memberCount = supergroup?.memberCount ?: 0
+                                }
+                            }
+                            LoadedTelegramChat(
+                                id = chat.id,
+                                title = title,
+                                category = category,
+                                hasProtectedContent = chat.hasProtectedContent,
+                                memberCount = memberCount,
+                                unreadCount = chat.unreadCount
+                            )
+                        }
+                    }
                 }
-                is TdApi.ChatTypeBasicGroup -> {
-                    category = "GROUPS"
-                    memberCount = runCatching {
-                        sendSuspend(TdApi.GetBasicGroup(type.basicGroupId)).memberCount
-                    }.getOrDefault(0)
-                }
-                is TdApi.ChatTypeSupergroup -> {
-                    val supergroup = runCatching {
-                        sendSuspend(TdApi.GetSupergroup(type.supergroupId))
-                    }.getOrNull()
-                    category = if (supergroup?.isChannel == true) "CHANNELS" else "GROUPS"
-                    memberCount = supergroup?.memberCount ?: 0
-                }
-            }
-            results += LoadedTelegramChat(
-                id = chat.id,
-                title = title,
-                category = category,
-                hasProtectedContent = chat.hasProtectedContent,
-                memberCount = memberCount,
-                unreadCount = chat.unreadCount
-            )
+                .awaitAll()
+                .filterNotNull()
         }
-        return results
     }
 
     suspend fun loadChatMediaFiles(chatId: Long, limit: Int = 60): List<ChatMediaFileItem> {
@@ -517,16 +767,28 @@ class TdLibClientManager @Inject constructor(
         runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), limit)) }
         val mainChats = runCatching { sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), limit)) }.getOrNull()
         val mainChatIds = mainChats?.chatIds ?: LongArray(0)
-        for (chatId in mainChatIds) {
-            if (savedId != null && chatId == savedId) continue
-            val mapped = inspectChatAsDestination(chatId) ?: continue
-            if (cleanQuery.isEmpty() ||
-                mapped.title.contains(cleanQuery, ignoreCase = true) ||
-                mapped.username?.contains(cleanQuery.removePrefix("@"), ignoreCase = true) == true
-            ) {
-                results[chatId] = mapped
-            }
+        val semaphore = Semaphore(10)
+        val mainMapped = coroutineScope {
+            mainChatIds.filter { savedId == null || it != savedId }
+                .map { chatId ->
+                    async {
+                        semaphore.withPermit {
+                            val mapped = inspectChatAsDestination(chatId) ?: return@withPermit null
+                            if (cleanQuery.isEmpty() ||
+                                mapped.title.contains(cleanQuery, ignoreCase = true) ||
+                                mapped.username?.contains(cleanQuery.removePrefix("@"), ignoreCase = true) == true
+                            ) {
+                                chatId to mapped
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }
+                .awaitAll()
+                .filterNotNull()
         }
+        mainMapped.forEach { (id, mapped) -> results[id] = mapped }
 
         if (cleanQuery.length >= 2) {
             val searchTerm = cleanQuery.removePrefix("@")
@@ -650,17 +912,38 @@ class TdLibClientManager @Inject constructor(
 
     suspend fun findChatByFolderId(folderUuid: String): TdApi.Chat? {
         if (!ensureInitialized()) return null
+        folderChatCache[folderUuid]?.let { cachedId ->
+            val chat = runCatching { sendSuspend(TdApi.GetChat(cachedId)) }.getOrNull()
+            if (chat != null) return chat else folderChatCache.remove(folderUuid)
+        }
         return runCatching {
-            runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
-            val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
-            for (chatId in chats.chatIds) {
-                val chat = runCatching { sendSuspend<TdApi.Chat>(TdApi.GetChat(chatId)) }.getOrNull() ?: continue
-                val desc = getChatDescription(chat)
-                if (isNexaCloudFolderDescription(desc, folderUuid)) {
-                    return@runCatching chat
-                }
+            val searchResult = runCatching { sendSuspend<TdApi.Chats>(TdApi.SearchChats("Nexa", 100)) }.getOrNull()
+            val chatIdsList = if (searchResult != null && searchResult.chatIds.isNotEmpty()) {
+                searchResult.chatIds.toList()
+            } else {
+                runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
+                val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
+                chats.chatIds.toList()
             }
-            null
+            val semaphore = Semaphore(15)
+            val matched = coroutineScope {
+                chatIdsList.map { chatId ->
+                    async {
+                        semaphore.withPermit {
+                            val chat = runCatching { sendSuspend<TdApi.Chat>(TdApi.GetChat(chatId)) }.getOrNull() ?: return@withPermit null
+                            if (chat.type !is TdApi.ChatTypeSupergroup && chat.type !is TdApi.ChatTypeBasicGroup) {
+                                return@withPermit null
+                            }
+                            val desc = getChatDescription(chat)
+                            if (isNexaCloudFolderDescription(desc, folderUuid)) chat else null
+                        }
+                    }
+                }.awaitAll().firstOrNull { it != null }
+            }
+            if (matched != null) {
+                folderChatCache[folderUuid] = matched.id
+            }
+            matched
         }.getOrNull()
     }
 
@@ -669,21 +952,34 @@ class TdLibClientManager @Inject constructor(
     }
 
     suspend fun discoverNexaCloudFolderGroups(): List<DiscoveredTelegramFolderGroup> {
-        val discovered = mutableListOf<DiscoveredTelegramFolderGroup>()
-        if (!ensureInitialized()) return discovered
-        runCatching {
-            runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
-            val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
-            for (chatId in chats.chatIds) {
-                val chat = runCatching { sendSuspend<TdApi.Chat>(TdApi.GetChat(chatId)) }.getOrNull() ?: continue
-                val desc = getChatDescription(chat) ?: continue
-                val parsed = parseFolderGroupDescription(desc, chat.id, chat.title.orEmpty())
-                if (parsed != null) {
-                    discovered += parsed
-                }
+        if (!ensureInitialized()) return emptyList()
+        return runCatching {
+            val searchResult = runCatching { sendSuspend<TdApi.Chats>(TdApi.SearchChats("Nexa", 100)) }.getOrNull()
+            val chatIdsList = if (searchResult != null && searchResult.chatIds.isNotEmpty()) {
+                searchResult.chatIds.toList()
+            } else {
+                runCatching { sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 200)) }
+                val chats = sendSuspend<TdApi.Chats>(TdApi.GetChats(TdApi.ChatListMain(), 200))
+                chats.chatIds.toList()
             }
-        }
-        return discovered
+            val semaphore = Semaphore(15)
+            val discovered = coroutineScope {
+                chatIdsList.map { chatId ->
+                    async {
+                        semaphore.withPermit {
+                            val chat = runCatching { sendSuspend<TdApi.Chat>(TdApi.GetChat(chatId)) }.getOrNull() ?: return@withPermit null
+                            if (chat.type !is TdApi.ChatTypeSupergroup && chat.type !is TdApi.ChatTypeBasicGroup) {
+                                return@withPermit null
+                            }
+                            val desc = getChatDescription(chat) ?: return@withPermit null
+                            parseFolderGroupDescription(desc, chat.id, chat.title.orEmpty())
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            discovered.forEach { folderChatCache[it.folderId] = it.chatId }
+            discovered.distinctBy { it.folderId }
+        }.getOrDefault(emptyList())
     }
 
     fun isNexaCloudFolderDescription(desc: String?, folderUuid: String): Boolean {
@@ -711,7 +1007,7 @@ class TdLibClientManager @Inject constructor(
 
         var folderId = ""
         var parentId = "root"
-        var name = fallbackTitle.trim()
+        var name = cleanFolderDisplayName(fallbackTitle)
         var accent = "#3B82F6"
         for (line in desc.lineSequence()) {
             val trimmed = line.trim()
@@ -719,7 +1015,10 @@ class TdLibClientManager @Inject constructor(
             when {
                 lower.startsWith("id:") -> folderId = trimmed.substringAfter(':').trim()
                 lower.startsWith("parent:") -> parentId = trimmed.substringAfter(':').trim().ifBlank { "root" }
-                lower.startsWith("name:") -> name = trimmed.substringAfter(':').trim().ifBlank { name }
+                lower.startsWith("name:") -> {
+                    val candidate = cleanFolderDisplayName(trimmed.substringAfter(':').trim())
+                    if (candidate.isNotBlank()) name = candidate
+                }
                 lower.startsWith("accent:") -> accent = trimmed.substringAfter(':').trim().ifBlank { accent }
             }
         }
@@ -727,7 +1026,7 @@ class TdLibClientManager @Inject constructor(
         return DiscoveredTelegramFolderGroup(
             folderId = folderId,
             chatId = chatId,
-            name = name.ifBlank { "Folder" },
+            name = cleanFolderDisplayName(name).ifBlank { "Folder" },
             parentId = parentId,
             accent = accent
         )
@@ -737,71 +1036,186 @@ class TdLibClientManager @Inject constructor(
         folderUuid: String,
         folderName: String,
         accent: String = "#3B82F6",
-        parentId: String = "root"
+        parentId: String = "root",
+        customPhotoPath: String? = null
     ): Result<Long> {
         if (!ensureInitialized()) {
             return Result.failure(IllegalStateException("TDLib not initialized"))
         }
-        val existing = findChatByFolderId(folderUuid)
-        if (existing != null) {
-            return Result.success(existing.id)
+        folderChatCache[folderUuid]?.takeIf { it != 0L }?.let { cachedId ->
+            if (checkChatAccess(cachedId) != ChatAccessStatus.INACCESSIBLE) {
+                if (!customPhotoPath.isNullOrBlank()) {
+                    runCatching { applyGroupPhoto(cachedId, customPhotoPath) }
+                }
+                return Result.success(cachedId)
+            } else {
+                folderChatCache.remove(folderUuid)
+            }
         }
 
-        val desc = "#NEXACLOUD_FOLDER v1\nid:$folderUuid\nparent:$parentId\nname:$folderName\naccent:$accent"
-        val created = runCatching {
-            val chat = sendSuspend<TdApi.Chat>(
-                TdApi.CreateNewSupergroupChat(
-                    folderName,
-                    false,
-                    false,
-                    desc,
-                    null,
-                    0,
-                    false
+        return folderGroupMutex.withLock {
+            folderChatCache[folderUuid]?.takeIf { it != 0L }?.let { cachedId ->
+                if (checkChatAccess(cachedId) != ChatAccessStatus.INACCESSIBLE) {
+                    if (!customPhotoPath.isNullOrBlank()) {
+                        runCatching { applyGroupPhoto(cachedId, customPhotoPath) }
+                    }
+                    return@withLock Result.success(cachedId)
+                } else {
+                    folderChatCache.remove(folderUuid)
+                }
+            }
+
+            val existing = findChatByFolderId(folderUuid)
+            if (existing != null) {
+                folderChatCache[folderUuid] = existing.id
+                if (!customPhotoPath.isNullOrBlank()) {
+                    runCatching { applyGroupPhoto(existing.id, customPhotoPath) }
+                }
+                return@withLock Result.success(existing.id)
+            }
+
+            val cleanName = cleanFolderDisplayName(folderName).ifBlank { "Folder" }
+            val telegramTitle = formatTelegramFolderGroupTitle(cleanName)
+            val desc = "#NEXACLOUD_FOLDER v1\nid:$folderUuid\nparent:$parentId\nname:$cleanName\naccent:$accent"
+            val created = runCatching {
+                val chat = sendSuspend<TdApi.Chat>(
+                    TdApi.CreateNewSupergroupChat(
+                        telegramTitle,
+                        false,
+                        false,
+                        desc,
+                        null,
+                        0,
+                        false
+                    )
                 )
-            )
-            chat.id
-        }.recoverCatching {
-            val basic = sendSuspend<TdApi.CreatedBasicGroupChat>(
-                TdApi.CreateNewBasicGroupChat(longArrayOf(), folderName, 0)
-            )
-            runCatching { sendSuspend(TdApi.SetChatDescription(basic.chatId, desc)) }
-            basic.chatId
+                chat.id
+            }.recoverCatching {
+                val basic = sendSuspend<TdApi.CreatedBasicGroupChat>(
+                    TdApi.CreateNewBasicGroupChat(longArrayOf(), telegramTitle, 0)
+                )
+                runCatching { sendSuspend(TdApi.SetChatDescription(basic.chatId, desc)) }
+                basic.chatId
+            }
+            created.onSuccess { chatId ->
+                folderChatCache[folderUuid] = chatId
+                runCatching { applyGroupPhoto(chatId, customPhotoPath) }
+            }
+            created
         }
-        return created
     }
 
     suspend fun getOrCreateRootStorageGroup(): Result<Long> {
         if (!ensureInitialized()) {
             return Result.failure(IllegalStateException("TDLib not initialized"))
         }
-        val existing = findChatByFolderId("root")
-        if (existing != null) {
-            return Result.success(existing.id)
+        folderChatCache["root"]?.takeIf { it != 0L }?.let { cachedId ->
+            if (checkChatAccess(cachedId) != ChatAccessStatus.INACCESSIBLE) {
+                return Result.success(cachedId)
+            } else {
+                folderChatCache.remove("root")
+            }
         }
 
-        val desc = "#NEXACLOUD_FOLDER v1\nid:root\nparent:root\nname:NexaCloud Storage\naccent:#3B82F6"
-        val created = runCatching {
-            val chat = sendSuspend<TdApi.Chat>(
-                TdApi.CreateNewSupergroupChat(
-                    "NexaCloud Storage",
-                    false,
-                    false,
-                    desc,
-                    null,
-                    0,
-                    false
+        return rootGroupMutex.withLock {
+            folderChatCache["root"]?.takeIf { it != 0L }?.let { cachedId ->
+                if (checkChatAccess(cachedId) != ChatAccessStatus.INACCESSIBLE) {
+                    return@withLock Result.success(cachedId)
+                } else {
+                    folderChatCache.remove("root")
+                }
+            }
+
+            val existing = findChatByFolderId("root")
+            if (existing != null) {
+                folderChatCache["root"] = existing.id
+                return@withLock Result.success(existing.id)
+            }
+
+            val desc = "#NEXACLOUD_FOLDER v1\nid:root\nparent:root\nname:NexaCloud Storage\naccent:#3B82F6"
+            val created = runCatching {
+                val chat = sendSuspend<TdApi.Chat>(
+                    TdApi.CreateNewSupergroupChat(
+                        "NexaCloud Storage",
+                        false,
+                        false,
+                        desc,
+                        null,
+                        0,
+                        false
+                    )
+                )
+                chat.id
+            }.recoverCatching {
+                val basic = sendSuspend<TdApi.CreatedBasicGroupChat>(
+                    TdApi.CreateNewBasicGroupChat(longArrayOf(), "NexaCloud Storage", 0)
+                )
+                runCatching { sendSuspend(TdApi.SetChatDescription(basic.chatId, desc)) }
+                basic.chatId
+            }
+            created.onSuccess { chatId ->
+                folderChatCache["root"] = chatId
+                runCatching { applyDefaultGroupPhoto(chatId) }
+            }
+            created
+        }
+    }
+
+    private suspend fun applyGroupPhoto(chatId: Long, customPhotoPath: String? = null) {
+        if (chatId == 0L) return
+        val customFile = customPhotoPath
+            ?.takeIf { it.isNotBlank() }
+            ?.let { File(it) }
+            ?.takeIf { it.exists() && it.isFile && it.length() > 0L }
+        val photoFile = customFile ?: ensureDefaultGroupPhotoFile() ?: return
+        val applied = runCatching {
+            sendSuspend(
+                TdApi.SetChatPhoto(
+                    chatId,
+                    TdApi.InputChatPhotoStatic(TdApi.InputFileLocal(photoFile.absolutePath))
                 )
             )
-            chat.id
-        }.recoverCatching {
-            val basic = sendSuspend<TdApi.CreatedBasicGroupChat>(
-                TdApi.CreateNewBasicGroupChat(longArrayOf(), "NexaCloud Storage", 0)
-            )
-            runCatching { sendSuspend(TdApi.SetChatDescription(basic.chatId, desc)) }
-            basic.chatId
         }
-        return created
+        if (applied.isFailure && customFile != null) {
+            val fallback = ensureDefaultGroupPhotoFile() ?: return
+            runCatching {
+                sendSuspend(
+                    TdApi.SetChatPhoto(
+                        chatId,
+                        TdApi.InputChatPhotoStatic(TdApi.InputFileLocal(fallback.absolutePath))
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun applyDefaultGroupPhoto(chatId: Long) {
+        applyGroupPhoto(chatId, null)
+    }
+
+    private fun ensureDefaultGroupPhotoFile(): File? {
+        val target = File(context.cacheDir, "nexacloud_default_group_photo.png")
+        if (target.exists() && target.length() > 1024L) {
+            return target
+        }
+        val fromAsset = runCatching {
+            context.assets.open("default_group_photo.png").use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            target.takeIf { it.exists() && it.length() > 0L }
+        }.getOrNull()
+        if (fromAsset != null) return fromAsset
+
+        return runCatching {
+            URL(DEFAULT_GROUP_PHOTO_URL).openStream().use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            target.takeIf { it.exists() && it.length() > 0L }
+        }.getOrNull()
     }
 
     suspend fun checkChatAccess(chatId: Long): ChatAccessStatus {
@@ -875,25 +1289,83 @@ class TdLibClientManager @Inject constructor(
             Unit
         }.recoverCatching { err ->
             val msg = err.message.orEmpty()
-            if (isAlreadyDeletedError(err, msg)) {
-                Unit
-            } else {
+            if (!isAlreadyDeletedError(err, msg)) {
                 throw IllegalStateException(mapDeletionPermissionError(msg))
             }
         }
     }
 
+    fun cleanFolderDisplayName(rawName: String): String {
+        val stripped = rawName
+            .trim()
+            .replace(Regex("^[\\uD83D\\uDCC1\\uD83D\\uDCC2\\uD83D\\uDDC2\\uD83D\\uDDC3\\uFE0F\\u200D\\s]+"), "")
+            .trim()
+        return stripped.ifBlank { rawName.trim() }
+    }
+
     fun formatTelegramFolderGroupTitle(rawName: String): String {
-        val clean = rawName.trim().removePrefix("📁").trim()
+        val clean = cleanFolderDisplayName(rawName).ifBlank { "Folder" }
         return "📁 $clean"
     }
 
     suspend fun syncNeXaCloudChatFolder(folderChatIds: Collection<Long>) {
         if (!ensureInitialized() || _authorizationState.value !is TdApi.AuthorizationStateReady) return
         runCatching {
-            val distinctIds = folderChatIds.filter { it != 0L }.distinct().toLongArray()
+            val distinctIds = folderChatIds.filter { it != 0L }.distinct()
             if (distinctIds.isEmpty()) return@runCatching
-            // Telegram folder sync via group chat grouping & Saved Messages
+
+            val existingInfo = _chatFolders.value.firstOrNull { info ->
+                val title = info.name?.text?.text?.trim().orEmpty()
+                title.equals("Nexa Cloud", ignoreCase = true) ||
+                    title.equals("NexaCloud", ignoreCase = true)
+            }
+
+            if (existingInfo != null) {
+                val existingFolder = runCatching {
+                    sendSuspend(TdApi.GetChatFolder(existingInfo.id))
+                }.getOrNull()
+                val mergedIds = ((existingFolder?.includedChatIds?.toList().orEmpty()) + distinctIds)
+                    .filter { it != 0L }
+                    .distinct()
+                    .toLongArray()
+                val updatedFolder = TdApi.ChatFolder(
+                    existingFolder?.name ?: TdApi.ChatFolderName(TdApi.FormattedText("Nexa Cloud", emptyArray()), false),
+                    existingFolder?.icon ?: TdApi.ChatFolderIcon("Folder"),
+                    existingFolder?.colorId ?: -1,
+                    existingFolder?.isShareable ?: false,
+                    existingFolder?.pinnedChatIds ?: LongArray(0),
+                    mergedIds,
+                    existingFolder?.excludedChatIds ?: LongArray(0),
+                    existingFolder?.excludeMuted ?: false,
+                    existingFolder?.excludeRead ?: false,
+                    existingFolder?.excludeArchived ?: false,
+                    existingFolder?.includeContacts ?: false,
+                    existingFolder?.includeNonContacts ?: false,
+                    existingFolder?.includeBots ?: false,
+                    existingFolder?.includeGroups ?: false,
+                    existingFolder?.includeChannels ?: false
+                )
+                sendSuspend(TdApi.EditChatFolder(existingInfo.id, updatedFolder))
+            } else {
+                val newFolder = TdApi.ChatFolder(
+                    TdApi.ChatFolderName(TdApi.FormattedText("Nexa Cloud", emptyArray()), false),
+                    TdApi.ChatFolderIcon("Folder"),
+                    -1,
+                    false,
+                    LongArray(0),
+                    distinctIds.toLongArray(),
+                    LongArray(0),
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false,
+                    false
+                )
+                sendSuspend(TdApi.CreateChatFolder(newFolder))
+            }
         }
     }
 
@@ -936,6 +1408,11 @@ class TdLibClientManager @Inject constructor(
             "AUTH_KEY_UNREGISTERED" -> "Telegram session expired. Please sign in again."
             else -> if (code == 429) "Too many requests to Telegram ($raw). Please try again shortly." else raw
         }
+    }
+
+    companion object {
+        const val DEFAULT_GROUP_PHOTO_URL =
+            "https://i.postimg.cc/pX9XbJ2B/file-00000000c63081faabe2ee2ad932d9c4-709b130d.png"
     }
 }
 

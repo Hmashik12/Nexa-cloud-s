@@ -192,7 +192,7 @@ fun AppUiStyleSettingsScreen(
             },
             text = {
                 Text(
-                    text = "NexaCloud will save \"${targetStyle.title}\" and perform a clean restart so every navigation shell, glass surface, and dialog updates cleanly. Your Telegram login, Firebase sync, and pending transfers remain untouched.",
+                    text = "NexaCloud will save \"${targetStyle.title}\" and perform a clean restart so every navigation shell, glass surface, and dialog updates cleanly. Your Telegram login, local catalog, and pending transfers remain untouched.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -630,6 +630,307 @@ private fun ThemeMiniMockupPreview(style: AppUiStyle) {
                                 .background(
                                     Brush.horizontalGradient(
                                         listOf(NexaPremiumAccentSky, NexaPremiumAccentCobalt)
+                                    )
+                                )
+                        )
+                    }
+                }
+            }
+        }
+
+        AppUiStyle.FLAT_NEUMORPHISM -> {
+            val neuBg = Color(0xFFE8EDF5)
+            val neuSurface = Color(0xFFF3F7FD)
+            val neuHighlight = Color.White.copy(alpha = 0.96f)
+            val neuShadow = Color(0xFFC5D0E0)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(neuBg)
+                    .border(
+                        BorderStroke(1.25.dp, Brush.linearGradient(listOf(neuHighlight, neuShadow))),
+                        RoundedCornerShape(20.dp)
+                    )
+                    .padding(12.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(84.dp)
+                                .height(10.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1D2738).copy(alpha = 0.85f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(42.dp)
+                                .height(16.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF3B6FD8))
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        repeat(2) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(neuSurface)
+                                    .border(
+                                        BorderStroke(1.25.dp, Brush.linearGradient(listOf(neuHighlight, neuShadow))),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = if (idx == 0) Color(0xFF3B6FD8) else Color(0xFF6366F1),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.76f)
+                            .height(22.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .clip(CircleShape)
+                            .background(neuSurface)
+                            .border(
+                                BorderStroke(1.dp, Brush.linearGradient(listOf(neuHighlight, neuShadow))),
+                                CircleShape
+                            )
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(12.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF3B6FD8))
+                        )
+                    }
+                }
+            }
+        }
+
+        AppUiStyle.FLUTTER_FLAT -> {
+            val flutterBg = Color(0xFFF8FAFC)
+            val flutterOutline = Color(0xFFE2E8F0)
+            val flutterBlue = Color(0xFF0175C2)
+            val flutterEmerald = Color(0xFF059669)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(flutterBg)
+                    .border(1.dp, flutterOutline, RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(88.dp)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF0F172A))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(16.dp)
+                                .clip(CircleShape)
+                                .background(flutterBlue)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        repeat(2) { idx ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White)
+                                    .border(1.dp, flutterOutline, RoundedCornerShape(12.dp))
+                                    .padding(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = if (idx == 0) flutterBlue else flutterEmerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.76f)
+                            .height(22.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.dp, flutterOutline, CircleShape)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(12.dp)
+                                .clip(CircleShape)
+                                .background(flutterBlue)
+                        )
+                    }
+                }
+            }
+        }
+
+        AppUiStyle.FULL_GLASSMORPHISM -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF0A122E),
+                                Color(0xFF1E1B4B),
+                                Color(0xFF0C2E4E),
+                                Color(0xFF3B1248)
+                            )
+                        )
+                    )
+                    .border(
+                        BorderStroke(
+                            1.35.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.65f),
+                                    Color(0xFF00E5FF).copy(alpha = 0.55f),
+                                    Color(0xFFEC4899).copy(alpha = 0.45f)
+                                )
+                            )
+                        ),
+                        RoundedCornerShape(24.dp)
+                    )
+                    .padding(12.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(90.dp)
+                                .height(10.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.92f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF00E5FF), Color(0xFF8B5CF6), Color(0xFFEC4899))
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val tints = listOf(Color(0xFF00E5FF), Color(0xFFEC4899))
+                        tints.forEach { tint ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.28f),
+                                                tint.copy(alpha = 0.20f)
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            Brush.linearGradient(
+                                                listOf(Color.White.copy(alpha = 0.65f), tint.copy(alpha = 0.45f))
+                                            )
+                                        ),
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                    .padding(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.80f)
+                            .height(24.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.28f),
+                                        Color(0xFF00E5FF).copy(alpha = 0.16f),
+                                        Color(0xFFEC4899).copy(alpha = 0.18f)
+                                    )
+                                )
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.62f), CircleShape)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(40.dp)
+                                .height(13.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFF00E5FF), Color(0xFF8B5CF6), Color(0xFFEC4899))
                                     )
                                 )
                         )

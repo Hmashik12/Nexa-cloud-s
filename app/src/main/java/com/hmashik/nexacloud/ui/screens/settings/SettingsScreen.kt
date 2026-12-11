@@ -1,10 +1,12 @@
 package com.hmashik.nexacloud.ui.screens.settings
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,32 +33,30 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Colorize
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FolderShared
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.LockReset
@@ -70,6 +70,7 @@ import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +78,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -97,25 +99,33 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.rememberAsyncImagePainter
 import com.hmashik.nexacloud.BuildConfig
 import com.hmashik.nexacloud.domain.model.AppIconPack
 import com.hmashik.nexacloud.domain.model.AppUiStyle
@@ -127,6 +137,7 @@ import com.hmashik.nexacloud.ui.components.AppIconSlot
 import com.hmashik.nexacloud.ui.components.NexaGlassCard
 import com.hmashik.nexacloud.ui.components.RegisterModalBlur
 import com.hmashik.nexacloud.ui.components.TopBarTransferShortcutButton
+import com.hmashik.nexacloud.ui.components.appIcon
 import com.hmashik.nexacloud.ui.components.resolveAppIcon
 import com.hmashik.nexacloud.ui.i18n.LocalAppStrings
 import com.hmashik.nexacloud.ui.i18n.SupportedLanguage
@@ -137,6 +148,7 @@ import com.hmashik.nexacloud.ui.theme.NexaTelegramBlue
 import com.hmashik.nexacloud.ui.theme.NexaThemePresets
 import com.hmashik.nexacloud.ui.theme.findThemePreset
 import com.hmashik.nexacloud.utils.FileUtils
+import java.io.File
 import java.util.Locale
 
 @Composable
@@ -144,7 +156,6 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenTelegramTab: () -> Unit,
     onOpenTelegramAuth: () -> Unit = {},
-    onOpenFirebaseAuth: () -> Unit = {},
     onOpenSecurityAndBackup: () -> Unit = {},
     onOpenTransfers: () -> Unit = {},
     onOpenStorageDestination: () -> Unit = {},
@@ -154,14 +165,17 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val strings = LocalAppStrings.current
 
     var showThemePickerDialog by remember { mutableStateOf(false) }
     var showIconPackDialog by remember { mutableStateOf(false) }
+    var pendingIconPack by remember { mutableStateOf<AppIconPack?>(null) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showDefaultViewMenu by remember { mutableStateOf(false) }
     var showDevicesDialog by remember { mutableStateOf(false) }
+    var showImgbbKeyDialog by remember { mutableStateOf(false) }
     var showDeveloperProfileDialog by remember { mutableStateOf(false) }
     var showAppProfileDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
@@ -220,7 +234,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CircleIconButton(
-                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        icon = appIcon(AppIconSlot.BACK),
                         contentDescription = "Back",
                         onClick = onBack
                     )
@@ -238,10 +252,16 @@ fun SettingsScreen(
                 }
             }
 
-            // Connected Telegram Cloud Profile
+            // Connected Telegram Cloud Profile & Multi-Account
             item { SettingsSectionTitle(strings.telegramSessionSection) }
             item {
                 SettingsGroupCard {
+                    val photoFile = remember(state.telegramProfilePhotoPath) {
+                        state.telegramProfilePhotoPath
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { File(it) }
+                            ?.takeIf { it.exists() && it.length() > 0L }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -250,48 +270,99 @@ fun SettingsScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(56.dp)
                                 .clip(CircleShape)
-                                .background(NexaTelegramBlue.copy(alpha = 0.14f)),
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            NexaTelegramBlue.copy(alpha = 0.25f),
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)
+                                        )
+                                    )
+                                )
+                                .border(1.5.dp, NexaTelegramBlue.copy(alpha = 0.45f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Send,
-                                contentDescription = null,
-                                tint = NexaTelegramBlue
-                            )
+                            if (photoFile != null) {
+                                Image(
+                                    painter = rememberAsyncImagePainter(model = photoFile),
+                                    contentDescription = state.telegramUser?.fullName ?: "Telegram profile",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else if (state.telegramUser != null) {
+                                val initials = state.telegramUser!!.fullName
+                                    .split(' ')
+                                    .filter { it.isNotBlank() }
+                                    .take(2)
+                                    .joinToString("") { it.first().uppercaseChar().toString() }
+                                    .ifBlank { "TG" }
+                                Text(
+                                    text = initials,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = NexaTelegramBlue
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = null,
+                                    tint = NexaTelegramBlue
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.telegramUser?.fullName ?: "Telegram Not Connected",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (state.telegramUser != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(NexaSuccess)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Text(
-                                    text = state.telegramUser?.phoneNumber?.ifBlank { "Telegram Cloud active" }
-                                        ?: "Tap Cloud to connect Telegram",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = state.telegramUser?.fullName ?: "Telegram Not Connected",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
+                                if (state.telegramUser != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = NexaSuccess.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "Active",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NexaSuccess,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            val profileSub = if (state.telegramUser != null) {
+                                listOfNotNull(
+                                    state.telegramUser?.phoneNumber?.takeIf { it.isNotBlank() },
+                                    state.telegramUser?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                                ).joinToString(" • ").ifBlank { "Telegram Cloud active" }
+                            } else {
+                                "Tap Connect to sign in with Telegram"
+                            }
+                            Text(
+                                text = profileSub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (state.telegramUser != null) {
                             TextButton(
                                 onClick = { viewModel.logoutTelegram() },
                                 modifier = Modifier.testTag("settings_logout_telegram")
                             ) {
-                                Text("Log Out", color = MaterialTheme.colorScheme.error)
+                                Text("Log Out", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                             }
                         } else {
                             Button(
@@ -299,87 +370,187 @@ fun SettingsScreen(
                                 shape = CircleShape,
                                 modifier = Modifier.testTag("settings_connect_telegram")
                             ) {
-                                Text("Connect")
+                                Text("Connect", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
 
-                    if (state.telegramAccounts.isNotEmpty() || state.telegramUser != null) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Text(
+                                text = "Telegram Accounts (${state.telegramAccounts.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { viewModel.addAnotherTelegramAccount(onOpenTelegramAuth) },
+                                modifier = Modifier.testTag("settings_add_telegram_account")
                             ) {
-                                Text(
-                                    text = "Telegram Accounts (${state.telegramAccounts.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                TextButton(
-                                    onClick = { viewModel.addAnotherTelegramAccount(onOpenTelegramAuth) },
-                                    modifier = Modifier.testTag("settings_add_telegram_account")
-                                ) {
-                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Add Account")
-                                }
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Add Account", fontWeight = FontWeight.Bold)
                             }
+                        }
+                        if (state.telegramAccounts.isEmpty()) {
+                            Text(
+                                text = "Add multiple Telegram accounts to switch storage clouds anytime.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
                             state.telegramAccounts.forEach { acct ->
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     color = if (acct.isActive) {
                                         NexaTelegramBlue.copy(alpha = 0.14f)
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f)
                                     },
+                                    border = BorderStroke(
+                                        width = if (acct.isActive) 1.5.dp else 1.dp,
+                                        color = if (acct.isActive) NexaTelegramBlue.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable(enabled = !acct.isActive) {
-                                            viewModel.switchTelegramAccount(acct)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            if (!acct.isActive) {
+                                                viewModel.switchTelegramAccount(acct)
+                                            }
                                         }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        // Leading Icon in front of each account (Click to switch or shows Active checkmark)
+                                        IconButton(
+                                            onClick = {
+                                                if (!acct.isActive) {
+                                                    viewModel.switchTelegramAccount(acct)
+                                                }
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            if (acct.isActive) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.CheckCircle,
+                                                    contentDescription = "Active account",
+                                                    tint = NexaTelegramBlue,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Sync,
+                                                    contentDescription = "Switch to ${acct.fullName}",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.width(4.dp))
+
+                                        // Profile Avatar (Initial)
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (acct.isActive) NexaTelegramBlue.copy(alpha = 0.25f)
+                                                    else MaterialTheme.colorScheme.surface
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Text(
-                                                text = acct.fullName,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = if (acct.isActive) FontWeight.Bold else FontWeight.Medium
+                                                text = acct.fullName.firstOrNull()?.uppercaseChar()?.toString() ?: "T",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (acct.isActive) NexaTelegramBlue else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(10.dp))
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = acct.fullName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (acct.isActive) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = NexaSuccess.copy(alpha = 0.16f)
+                                                    ) {
+                                                        Text(
+                                                            text = "Active",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = NexaSuccess,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(2.dp))
                                             Text(
                                                 text = listOfNotNull(
                                                     acct.phoneNumber.takeIf { it.isNotBlank() },
                                                     acct.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
                                                 ).joinToString(" • ").ifBlank { acct.dbDirectoryName },
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                        if (acct.isActive) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CheckCircle,
-                                                contentDescription = "Active account",
-                                                tint = NexaTelegramBlue,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "Switch",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
+
+                                        if (!acct.isActive) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Button(
+                                                onClick = { viewModel.switchTelegramAccount(acct) },
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Sync,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Switch", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                            }
+                                            Spacer(modifier = Modifier.width(2.dp))
+                                            IconButton(
+                                                onClick = { viewModel.removeTelegramAccount(acct) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.DeleteOutline,
+                                                    contentDescription = "Remove account",
+                                                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -415,7 +586,7 @@ fun SettingsScreen(
                                         Text(
                                             text = "Default",
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
+                                            fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
@@ -431,172 +602,33 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("settings_storage_destination"),
                         onClick = onOpenStorageDestination
                     )
-                }
-            }
 
-            // Optional Google / Firebase Account Sync (Credential Manager Only)
-            item { SettingsSectionTitle(strings.gmailSyncSection) }
-            item {
-                SettingsGroupCard {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        val fbUser = state.firebaseUser
-                        if (fbUser == null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AlternateEmail,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = strings.gmailSyncSection,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = strings.connectGmailSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Button(
-                                onClick = {
-                                    activity?.let { viewModel.connectGmailWithGoogle(it) }
-                                },
-                                enabled = !state.isConnectingGmail && activity != null,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_connect_gmail")
-                            ) {
-                                if (state.isConnectingGmail) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CloudSync,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(strings.connectGmailButton, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = onOpenFirebaseAuth,
-                                enabled = !state.isConnectingGmail,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("settings_connect_email")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AlternateEmail,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Sign in with Email & Password", fontWeight = FontWeight.SemiBold)
-                            }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    val hasImgbbKey = state.preferences.imgbbApiKey.isNotBlank()
+                    SettingsListItem(
+                        title = "ImgBB API Key (Folder Covers)",
+                        subtitle = if (hasImgbbKey) {
+                            "Configured (••••${state.preferences.imgbbApiKey.takeLast(4)})"
                         } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(NexaSuccess.copy(alpha = 0.14f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CheckCircle,
-                                        contentDescription = null,
-                                        tint = NexaSuccess
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = fbUser.displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = fbUser.email,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = NexaSuccess.copy(alpha = 0.14f)
-                                ) {
-                                    Text(
-                                        text = state.syncState.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = NexaSuccess,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { viewModel.triggerSyncNow() },
-                                    shape = CircleShape,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Sync Now")
-                                }
-                                OutlinedButton(
-                                    onClick = { viewModel.signOutFirebase() },
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("settings_sign_out")
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Outlined.Logout,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Disconnect", color = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        }
-                    }
+                            "Optional • Set ImgBB key to host custom Telegram group photos"
+                        },
+                        leadingIcon = Icons.Outlined.Key,
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        modifier = Modifier.testTag("settings_imgbb_api_key"),
+                        onClick = { showImgbbKeyDialog = true }
+                    )
+
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsListItem(
                         title = "Auto Sync Metadata",
-                        subtitle = "Sync cloud folders, favorites & preferences via Firebase",
+                        subtitle = "Keep local Telegram folders & index updated automatically",
+                        leadingIcon = Icons.Outlined.Sync,
                         trailing = {
                             Switch(
                                 checked = state.preferences.autoSyncEnabled,
@@ -604,6 +636,8 @@ fun SettingsScreen(
                             )
                         }
                     )
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsListItem(
                         title = "Connected Devices (${state.devices.size})",
                         subtitle = "${state.deviceModelLabel} • Last synced: ${FileUtils.formatDateTime(state.preferences.lastSyncTimestamp)}",
@@ -772,7 +806,7 @@ fun SettingsScreen(
                         AppIconPack.fromId(state.preferences.appIconPackId)
                     }
                     SettingsListItem(
-                        title = "App Icon System (10 Styles)",
+                        title = "App Icon System (20 Styles)",
                         subtitle = "${activeIconPack.title} • ${activeIconPack.subtitle}",
                         leadingIcon = resolveAppIcon(activeIconPack, AppIconSlot.TOOLS, selected = true),
                         trailing = {
@@ -927,19 +961,6 @@ fun SettingsScreen(
                             Switch(
                                 checked = state.preferences.confirmBeforeDeleting,
                                 onCheckedChange = { viewModel.setConfirmBeforeDeleting(it) }
-                            )
-                        }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsListItem(
-                        title = strings.peopleAlbumsLabel,
-                        subtitle = "Group photos with faces locally on-device (never uploaded)",
-                        leadingIcon = Icons.Outlined.Face,
-                        trailing = {
-                            Switch(
-                                checked = state.preferences.peopleAlbumsEnabled,
-                                onCheckedChange = { viewModel.setPeopleAlbumsEnabled(it) },
-                                modifier = Modifier.testTag("settings_people_albums_switch")
                             )
                         }
                     )
@@ -1394,10 +1415,95 @@ fun SettingsScreen(
         IconPackPickerDialog(
             currentPackId = state.preferences.appIconPackId,
             onSelectPack = { packId ->
-                viewModel.setAppIconPack(packId)
                 showIconPackDialog = false
+                val target = AppIconPack.fromId(packId)
+                if (!target.id.equals(state.preferences.appIconPackId, ignoreCase = true)) {
+                    pendingIconPack = target
+                }
             },
             onDismiss = { showIconPackDialog = false }
+        )
+    }
+
+    pendingIconPack?.let { targetPack ->
+        RegisterModalBlur()
+        AlertDialog(
+            onDismissRequest = { pendingIconPack = null },
+            shape = RoundedCornerShape(26.dp),
+            icon = {
+                Icon(
+                    imageVector = resolveAppIcon(targetPack, AppIconSlot.TOOLS, selected = true),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Apply ${targetPack.title}?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "NexaCloud will switch all tabs, toolbars, and action icons to \"${targetPack.title}\" and perform a clean restart so every screen updates immediately.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(
+                            AppIconSlot.HOME,
+                            AppIconSlot.FILES,
+                            AppIconSlot.CLOUD,
+                            AppIconSlot.SEARCH,
+                            AppIconSlot.TOOLS,
+                            AppIconSlot.UPLOAD
+                        ).forEach { slot ->
+                            Icon(
+                                imageVector = resolveAppIcon(targetPack, slot, selected = true),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val chosen = targetPack
+                        pendingIconPack = null
+                        scope.launch {
+                            viewModel.persistAppIconPack(chosen.id)
+                            val launchIntent = context.packageManager
+                                .getLaunchIntentForPackage(context.packageName)
+                            if (launchIntent?.component != null && activity != null) {
+                                val restartIntent = Intent.makeRestartActivityTask(launchIntent.component)
+                                activity.startActivity(restartIntent)
+                                activity.finishAffinity()
+                            } else {
+                                activity?.recreate()
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("icon_pack_confirm_restart_btn")
+                ) {
+                    Text("Apply & Restart")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingIconPack = null },
+                    modifier = Modifier.testTag("icon_pack_cancel_btn")
+                ) {
+                    Text(strings.cancelLabel)
+                }
+            }
         )
     }
 
@@ -1417,11 +1523,11 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showDevicesDialog = false },
             shape = RoundedCornerShape(24.dp),
-            title = { Text("Connected Devices", fontWeight = FontWeight.Bold) },
+            title = { Text("Registered Devices", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (state.devices.isEmpty()) {
-                        Text("Connect your Gmail account above to view synced devices.")
+                        Text("${state.deviceModelLabel} is the active Telegram Cloud device.")
                     } else {
                         state.devices.forEach { device ->
                             Row(modifier = Modifier.fillMaxWidth()) {
@@ -1432,16 +1538,12 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "${device.osVersion} • ${if (device.isRevoked) "Revoked" else device.syncStatus} • ${FileUtils.formatDateTime(device.lastActiveAt)}",
+                                        text = "${device.osVersion} • ${device.syncStatus} • ${FileUtils.formatDateTime(device.lastActiveAt)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (!device.isCurrentDevice && !device.isRevoked) {
-                                    TextButton(onClick = { viewModel.revokeDevice(device.deviceId) }) {
-                                        Text("Unlink", color = MaterialTheme.colorScheme.error)
-                                    }
-                                } else if (!device.isCurrentDevice && device.isRevoked) {
+                                if (!device.isCurrentDevice) {
                                     TextButton(onClick = { viewModel.removeDevice(device.deviceId) }) {
                                         Text("Remove", color = MaterialTheme.colorScheme.error)
                                     }
@@ -1457,6 +1559,76 @@ fun SettingsScreen(
         )
     }
 
+    if (showImgbbKeyDialog) {
+        RegisterModalBlur()
+        var keyDraft by remember(state.preferences.imgbbApiKey) {
+            mutableStateOf(state.preferences.imgbbApiKey)
+        }
+        var revealKey by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showImgbbKeyDialog = false },
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("ImgBB API Key", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your ImgBB API key to upload custom folder cover photos when creating Telegram Cloud folder groups.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = keyDraft,
+                        onValueChange = { keyDraft = it },
+                        label = { Text("ImgBB API Key") },
+                        singleLine = true,
+                        visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { revealKey = !revealKey }) {
+                                Icon(
+                                    imageVector = if (revealKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle key visibility"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("imgbb_api_key_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.setImgbbApiKey(keyDraft)
+                        showImgbbKeyDialog = false
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("imgbb_api_key_save_btn")
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (state.preferences.imgbbApiKey.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                viewModel.setImgbbApiKey("")
+                                showImgbbKeyDialog = false
+                            }
+                        ) {
+                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { showImgbbKeyDialog = false }) {
+                        Text(strings.cancelLabel)
+                    }
+                }
+            }
+        )
+    }
+
     if (showPrivacyDialog) {
         RegisterModalBlur()
         AlertDialog(
@@ -1465,8 +1637,8 @@ fun SettingsScreen(
             title = { Text("Privacy Policy", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "NexaCloud stores your uploaded cloud files inside your chosen Telegram storage destination (Saved Messages by default) via TDLib. " +
-                        "When you optionally connect Gmail in Settings, Firebase Realtime Database syncs only folder structures, file metadata, device status, and preferences under your UID. " +
+                    "NexaCloud stores your uploaded cloud files inside your chosen Telegram storage destination (Saved Messages or dedicated Nexa Cloud folder groups) via TDLib. " +
+                        "Folder metadata, preferences, and transfer queues are stored locally on your device using Room and encrypted Keystore storage. " +
                         "Telegram passwords, OTPs, TDLib keys, and your Private Vault PIN never leave your device."
                 )
             },
@@ -1496,8 +1668,8 @@ fun SettingsScreen(
             title = { Text("Open-Source Licenses", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Built with Android Jetpack (Compose, Material 3, Room, WorkManager, DataStore, Credential Manager, Biometric), " +
-                        "Dagger Hilt, Kotlin Coroutines & Serialization, Coil, Firebase Android SDK, and Telegram Database Library (TDLib, Boost Software License 1.0)."
+                    "Built with Android Jetpack (Compose, Material 3, Room, WorkManager, DataStore, Biometric), " +
+                        "Dagger Hilt, Kotlin Coroutines & Serialization, OkHttp, Coil, and Telegram Database Library (TDLib, Boost Software License 1.0)."
                 )
             },
             confirmButton = {
@@ -1780,7 +1952,7 @@ private fun IconPackPickerDialog(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Choose from 10 distinct icon styles applied across tabs & actions",
+                    text = "Choose from 20 distinct icon styles applied across tabs & actions",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1826,10 +1998,11 @@ private fun IconPackPickerDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         listOf(
                                             AppIconSlot.HOME,
                                             AppIconSlot.FILES,
+                                            AppIconSlot.CLOUD,
                                             AppIconSlot.SEARCH,
                                             AppIconSlot.TOOLS,
                                             AppIconSlot.UPLOAD
@@ -1838,7 +2011,7 @@ private fun IconPackPickerDialog(
                                                 imageVector = resolveAppIcon(pack, slot, selected = true),
                                                 contentDescription = null,
                                                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
@@ -1961,7 +2134,7 @@ private fun SettingsSectionTitle(title: String) {
     Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
     )
@@ -1987,7 +2160,7 @@ private fun SettingsListItem(
     onClick: (() -> Unit)? = null
 ) {
     ListItem(
-        headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
+        headlineContent = { Text(title, fontWeight = FontWeight.SemiBold) },
         supportingContent = subtitle?.let { { Text(it) } },
         leadingContent = leadingIcon?.let { { Icon(it, contentDescription = null) } },
         trailingContent = trailing,

@@ -160,52 +160,6 @@ fun CloudFolder.toEntity(): FolderEntity = FolderEntity(
     telegramChatId = telegramChatId
 )
 
-@Entity(tableName = "person_albums")
-data class PersonAlbumEntity(
-    @PrimaryKey val id: String,
-    val displayName: String,
-    val coverImageUri: String? = null,
-    val matchingPathsCsv: String = "",
-    val photoCount: Int = 0,
-    val isHidden: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
-)
-
-data class PersonAlbum(
-    val id: String,
-    val displayName: String,
-    val coverImageUri: String? = null,
-    val matchingPaths: List<String> = emptyList(),
-    val photoCount: Int = 0,
-    val isHidden: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
-)
-
-fun PersonAlbumEntity.toDomain(): PersonAlbum = PersonAlbum(
-    id = id,
-    displayName = displayName,
-    coverImageUri = coverImageUri,
-    matchingPaths = matchingPathsCsv.split(";").map { it.trim() }.filter { it.isNotEmpty() },
-    photoCount = photoCount,
-    isHidden = isHidden,
-    createdAt = createdAt,
-    updatedAt = updatedAt
-)
-
-fun PersonAlbum.toEntity(): PersonAlbumEntity = PersonAlbumEntity(
-    id = id,
-    displayName = displayName,
-    coverImageUri = coverImageUri,
-    matchingPathsCsv = matchingPaths.joinToString(";"),
-    photoCount = photoCount,
-    isHidden = isHidden,
-    createdAt = createdAt,
-    updatedAt = updatedAt
-)
-
-
 @Entity(tableName = "upload_tasks")
 data class UploadTaskEntity(
     @PrimaryKey val id: String,

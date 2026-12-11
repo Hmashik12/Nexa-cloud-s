@@ -74,8 +74,8 @@ class TelegramAuthManager @Inject constructor(
     val connectionStatus: StateFlow<TelegramConnectionStatus> = clientManager.connectionStatus
 
     val authStep: StateFlow<TelegramAuthStep> = combine(
-        clientManager.authorizationState,
-        clientManager.currentUser,
+        clientManager.effectiveAuthorizationState,
+        clientManager.effectiveCurrentUser,
         clientManager.profilePhotoPath,
         clientManager.clientInitError,
         _lastPhoneSubmitted
@@ -171,7 +171,7 @@ class TelegramAuthManager @Inject constructor(
         _lastPhoneSubmitted.value = cleaned
         _isEditingPhone.value = false
         return runCatching {
-            clientManager.sendSuspend(
+            clientManager.sendAuthSuspend(
                 TdApi.SetAuthenticationPhoneNumber(
                     cleaned,
                     TdApi.PhoneNumberAuthenticationSettings(
@@ -203,7 +203,7 @@ class TelegramAuthManager @Inject constructor(
         }
         _isBusy.value = true
         return runCatching {
-            clientManager.sendSuspend(TdApi.CheckAuthenticationCode(cleaned))
+            clientManager.sendAuthSuspend(TdApi.CheckAuthenticationCode(cleaned))
             Unit
         }.onFailure { err ->
             _errorMessage.value = err.localizedMessage ?: "Invalid verification code."
@@ -217,14 +217,14 @@ class TelegramAuthManager @Inject constructor(
         _isBusy.value = true
         return runCatching {
             val primaryAttempt = runCatching {
-                clientManager.sendSuspend(TdApi.ResendAuthenticationCode(TdApi.ResendCodeReasonUserRequest()))
+                clientManager.sendAuthSuspend(TdApi.ResendAuthenticationCode(TdApi.ResendCodeReasonUserRequest()))
             }.recoverCatching {
-                clientManager.sendSuspend(TdApi.ResendAuthenticationCode(null))
+                clientManager.sendAuthSuspend(TdApi.ResendAuthenticationCode(null))
             }
             if (primaryAttempt.isFailure) {
                 val lastPhone = _lastPhoneSubmitted.value
                 if (lastPhone.isNotBlank()) {
-                    clientManager.sendSuspend(
+                    clientManager.sendAuthSuspend(
                         TdApi.SetAuthenticationPhoneNumber(
                             lastPhone,
                             TdApi.PhoneNumberAuthenticationSettings(
@@ -260,7 +260,7 @@ class TelegramAuthManager @Inject constructor(
         }
         _isBusy.value = true
         return runCatching {
-            clientManager.sendSuspend(TdApi.CheckAuthenticationPassword(password))
+            clientManager.sendAuthSuspend(TdApi.CheckAuthenticationPassword(password))
             Unit
         }.onFailure { err ->
             _errorMessage.value = err.localizedMessage ?: "Incorrect two-step verification password."
@@ -278,7 +278,7 @@ class TelegramAuthManager @Inject constructor(
         }
         _isBusy.value = true
         return runCatching {
-            clientManager.sendSuspend(TdApi.RegisterUser(firstName.trim(), lastName.trim(), false))
+            clientManager.sendAuthSuspend(TdApi.RegisterUser(firstName.trim(), lastName.trim(), false))
             Unit
         }.onFailure { err ->
             _errorMessage.value = err.localizedMessage ?: "Registration failed."

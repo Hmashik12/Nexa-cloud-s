@@ -377,7 +377,7 @@ fun VaultSettingsTabContent(
                     Column {
                         Text("Vault Isolation Guarantee", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            "Imported Vault media and folders are AES-GCM encrypted in private device storage and are never auto-uploaded to Telegram or synced to Firebase.",
+                            "Imported Vault media and folders are AES-GCM encrypted in private device storage and are never auto-uploaded to Telegram or any external cloud.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

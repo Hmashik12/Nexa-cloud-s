@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
@@ -66,7 +65,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.hmashik.nexacloud.data.repository.PeopleAlbumCluster
 import com.hmashik.nexacloud.domain.model.CloudFile
 import com.hmashik.nexacloud.domain.model.DeviceFileItem
 import com.hmashik.nexacloud.domain.model.FileCategory
@@ -101,9 +99,6 @@ fun DeviceMediaLibraryScreen(
     val musicState by musicController.state.collectAsStateWithLifecycle()
 
     var deviceItems by remember { mutableStateOf<List<DeviceFileItem>>(emptyList()) }
-    var peopleClusters by remember { mutableStateOf<List<PeopleAlbumCluster>>(emptyList()) }
-    var selectedClusterId by remember { mutableStateOf<String?>(null) }
-    var isScanningFaces by remember { mutableStateOf(false) }
 
     var downloadPromptFile by remember { mutableStateOf<CloudFile?>(null) }
     var previewFile by remember { mutableStateOf<CloudFile?>(null) }
@@ -113,22 +108,7 @@ fun DeviceMediaLibraryScreen(
         deviceItems = viewModel.loadMediaLibrary(mode)
     }
 
-    LaunchedEffect(mode, state.peopleAlbumsEnabled, deviceItems) {
-        if (mode == "PHOTOS_VIDEOS" && state.peopleAlbumsEnabled && deviceItems.isNotEmpty()) {
-            isScanningFaces = true
-            peopleClusters = viewModel.scanPeopleAlbums(deviceItems)
-            isScanningFaces = false
-        } else if (!state.peopleAlbumsEnabled) {
-            selectedClusterId = null
-            peopleClusters = emptyList()
-        }
-    }
-
-    val visibleDeviceItems = remember(deviceItems, selectedClusterId, peopleClusters) {
-        val cid = selectedClusterId ?: return@remember deviceItems
-        val bucket = peopleClusters.firstOrNull { it.id == cid } ?: return@remember deviceItems
-        deviceItems.filter { it.path in bucket.matchingPaths }
-    }
+    val visibleDeviceItems = deviceItems
 
     val musicTracks = remember(deviceItems, mode) {
         if (mode != "MUSIC") emptyList()
@@ -229,107 +209,6 @@ fun DeviceMediaLibraryScreen(
                         Icon(Icons.Outlined.Shuffle, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Shuffle")
-                    }
-                }
-            }
-
-            if (mode == "PHOTOS_VIDEOS" && deviceItems.isNotEmpty()) {
-                if (!state.peopleAlbumsEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Outlined.Face, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("People Albums (On-Device)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Find portraits & group photos locally. Never uploaded.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(
-                                onClick = { viewModel.setPeopleAlbumsEnabled(true) },
-                                modifier = Modifier.testTag("enable_people_albums")
-                            ) {
-                                Text("Enable", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isScanningFaces && peopleClusters.isEmpty()) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text("Scanning faces locally…", style = MaterialTheme.typography.labelMedium)
-                        }
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selectedClusterId == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { selectedClusterId = null }
-                        ) {
-                            Text(
-                                text = "All (${deviceItems.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (selectedClusterId == null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                        peopleClusters.forEach { cluster ->
-                            val selected = selectedClusterId == cluster.id
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        selectedClusterId = if (selected) null else cluster.id
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (cluster.previewThumbnail != null) {
-                                        Image(
-                                            bitmap = cluster.previewThumbnail.asImageBitmap(),
-                                            contentDescription = cluster.label,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(22.dp)
-                                                .clip(CircleShape)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(
-                                        text = cluster.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                        TextButton(onClick = { viewModel.setPeopleAlbumsEnabled(false) }) {
-                            Text("Turn off", style = MaterialTheme.typography.labelSmall)
-                        }
                     }
                 }
             }
